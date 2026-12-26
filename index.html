@@ -258,7 +258,7 @@ function draw() {
   function len(q) { var m = (q.end - Math.max(q.start, now)) / MIN; return q.open || m >= 60 ? 'しばらく続きそう' : r5(m) + '分くらい続きそう'; }
   if (old) say('新しい衛星画像を待っています', hm(fc.t0) + 'の画像が最後です。');
   else if (on) say('いま晴れ間です', (len(g)[0] === 'し' ? '' : 'あと') + len(g) + 'です。', true);
-  else if (gaps[0]) say('あと約' + r5((g.start - now) / MIN) + '分で晴れ間', near(g.start) + 'ごろから、' + len(g) + 'です。', true);
+  else if (gaps[0]) say('あと約' + r5((Math.round(g.start / (5 * MIN)) * 5 * MIN - now) / MIN) + '分で晴れ間', near(g.start) + 'ごろから、' + len(g) + 'です。', true);
   else if (!fc.reliable) say('いまは予想がむずかしい空です', '雲の動きがはっきり読み取れません。');
   else say('60分以内の晴れ間はなさそう', '新しい画像が出るたびに見直します。');
 
@@ -279,7 +279,7 @@ function map(gaps, now) {
     src = document.createElement('canvas'); src.width = src.height = K.W;
     var sg = src.getContext('2d'), im = sg.createImageData(K.W, K.W), f = v.frames[2].g;
     for (var i = 0; i < f.length; i++) {
-      var q = Math.max(0, Math.min(1, (f[i] - (fc.thr - 24)) / 56));
+      var q = Math.max(0, Math.min(1, (f[i] - (fc.thr - 32)) / 56));
       im.data[i * 4] = 14 + 228 * q; im.data[i * 4 + 1] = 26 + 219 * q; im.data[i * 4 + 2] = 66 + 186 * q; im.data[i * 4 + 3] = 255;
     }
     sg.putImageData(im, 0, 0);

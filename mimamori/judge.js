@@ -4,6 +4,8 @@ const MIN = 60e3, FIRST = 35 * MIN;        // 10分ごとの確認なので、30
 const hm = t => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit', hour12: false })
   .format(new Date(Math.round(t / (5 * MIN)) * 5 * MIN));
 const r5 = m => Math.max(5, Math.round(m / 5) * 5);
+// 「あと何分」と時刻の表示がずれないように、丸めた時刻から数える
+const until = (t, now) => r5((Math.round(t / (5 * MIN)) * 5 * MIN - now) / MIN);
 const active = (g, now) => g.start <= now + 2 * MIN && g.end > now;
 function lasting(g, now) {
   const from = Math.max(g.start, now), m = (g.end - from) / MIN;
@@ -12,7 +14,7 @@ function lasting(g, now) {
 function describe(g, now) {
   return active(g, now)
     ? { title: 'いま晴れ間です', line: `あと${lasting(g, now)}` .replace('あとしばらく', 'しばらく') }
-    : { title: `あと約${r5((g.start - now) / MIN)}分で晴れ間`, line: `${hm(g.start)}ごろから、${lasting(g, now)}` };
+    : { title: `あと約${until(g.start, now)}分で晴れ間`, line: `${hm(g.start)}ごろから、${lasting(g, now)}` };
 }
 function same(a, b) {
   return Math.abs(a.start - b.start) <= 20 * MIN || (a.start < b.end && b.start < a.end);
@@ -29,12 +31,13 @@ function judge(state, fc, loose, set, now) {
       const shift = (on ? now : g.start) - tr.start;
       if (!tr.arrived && Math.abs(shift) >= 9 * MIN && !(on && shift > 0)) {
         events.push(on ? { title: '早まって、いま晴れ間です', line: d.line }
-          : { title: `晴れ間が${hm(g.start)}ごろに変わりました`, line: `あと約${r5((g.start - now) / MIN)}分。${lasting(g, now)}` });
+          : { title: `晴れ間が${hm(g.start)}ごろに変わりました`, line: `あと約${until(g.start, now)}分。${lasting(g, now)}` });
         tr.start = g.start;
       }
       tracks.push({ start: tr.start, end: g.end, arrived: tr.arrived || on });
     } else if (!tr.arrived && now < tr.end) {
-      if (loose.gaps.some(x => same(tr, x))) tracks.push(tr);      // 微妙なときは、まだ取り消さない
+      // 陸の上では小さな晴れ間が見えにくい。直前や時刻をすぎたものは、来ていることがあるので取り消さない
+      if (tr.start <= now + 10 * MIN || loose.gaps.some(x => same(tr, x))) tracks.push(tr);
       else events.push({ title: 'さっきの晴れ間は来なさそう', line: `${hm(tr.start)}ごろの晴れ間は、雲でふさがりそうです` });
     } else if (tr.arrived && now < tr.end && loose.gaps.some(x => active(x, now))) tracks.push(tr);
   }
