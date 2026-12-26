@@ -1,0 +1,118 @@
+'use strict';
+/* 晴れ間だより 見守り役（GitHub Actions で動く）
+   記録は誰でも見られるので、会場名や場所はログに出さない */
+const K = require('../core.js'), jpeg = require('./jpeg.js'), { judge, hm } = require('./judge.js');
+const MIN = 60e3, EVERY = 10 * MIN, AHEAD = 90 * MIN, MAX_RUN = 330 * MIN;
+const NTFY = 'https://ntfy.sh';
+
+async function main(d) {
+  const { env, now, sleep, log } = d, topic = (env.NTFY_TOPIC || '').trim();
+  if (!/^[-_A-Za-z0-9]{8,60}$/.test(topic)) throw new Error('Secret の NTFY_TOPIC がまだ入っていないか、形が違います');
+  const auth = env.NTFY_TOKEN ? { Authorization: 'Bearer ' + env.NTFY_TOKEN } : {};
+  const [owner, repo] = (env.GITHUB_REPOSITORY || '/').split('/');
+  const page = owner ? `https://${owner}.github.io/${repo}/` : undefined;
+
+  async function get(url, opt, tries = 3) {
+    for (let i = 1; ; i++) {
+      try {
+        const r = await d.fetch(url, { ...opt, signal: AbortSignal.timeout(20e3) });
+        if (r.ok) return r;
+        const e = new Error('HTTP ' + r.status); e.status = r.status; throw e;
+      } catch (e) {
+        if (i >= tries || e.status === 404) throw e;
+        await sleep((e.status === 429 ? 15e3 : 3e3) * i);
+      }
+    }
+  }
+  const post = body => get(NTFY, { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(body) });
+
+  async function settings() {
+    const text = await (await get(`${NTFY}/${topic}-set/json?poll=1&since=12h`, { headers: auth })).text();
+    let last = null;
+    for (const line of text.split('\n')) {
+      try { const m = JSON.parse(line); if (m.event === 'message') last = { at: m.time * 1000, ...JSON.parse(m.message) }; } catch (e) { /* 読めない行は飛ばす */ }
+    }
+    if (!last || last.off) return null;
+    const ok = [last.lat, last.lon, last.start, last.end].every(Number.isFinite) && last.lat > 21 && last.lat < 47 && last.lon > 121 && last.lon < 150 && last.end > last.start;
+    return ok ? last : null;
+  }
+
+  async function frames(c) {
+    const list = (await (await get(K.BASE + 'targetTimes_jp.json')).json()).map(t => t.validtime).sort();
+    const load = async time => {
+      const g = new Uint8Array(K.W * K.W).fill(255);
+      await Promise.all(c.tiles.map(async ([tx, ty]) => {
+        const buf = Buffer.from(await (await get(K.tileUrl(time, 'B13/TBB', tx, ty))).arrayBuffer());
+        const im = jpeg(buf, { useTArray: true });
+        for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+          const X = tx * 256 + x - c.x0, Y = ty * 256 + y - c.y0;
+          if (X >= 0 && Y >= 0 && X < K.W && Y < K.W) g[Y * K.W + X] = im.data[(y * 256 + x) * 4];
+        }
+      }));
+      return { time, g };
+    };
+    // 最新がまだそろっていなければ、ひとつ前の時刻で試す
+    for (let back = 1, err; ; back++) {
+      try {
+        const t = list[list.length - back], t0 = K.parseTime(t);
+        const pick = m => list.reduce((a, b) => Math.abs(K.parseTime(b) - t0 + m * MIN) < Math.abs(K.parseTime(a) - t0 + m * MIN) ? b : a);
+        const ts = [pick(20), pick(10), t];
+        if (Math.abs(t0 - K.parseTime(ts[0]) - 20 * MIN) > MIN || Math.abs(t0 - K.parseTime(ts[1]) - 10 * MIN) > MIN) throw new Error('画像の時刻がそろっていません');
+        return await Promise.all(ts.map(load));
+      } catch (e) { err = e; if (back >= 3) throw err; }
+    }
+  }
+
+  // ほかの見守りがもう動いていたら、まかせて終わる
+  if (env.GITHUB_TOKEN && env.GITHUB_RUN_ID) {
+    try {
+      const r = await (await get(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runs?status=in_progress&per_page=50`,
+        { headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, 'User-Agent': 'kirema' } })).json();
+      if (r.workflow_runs.some(w => w.id < +env.GITHUB_RUN_ID && w.name === env.GITHUB_WORKFLOW)) { log('別の見守りが動いているので終わります'); return; }
+    } catch (e) { log('ほかの見守りの確認ができませんでした（続けます）'); }
+  }
+
+  const began = now();
+  let state = { tracks: [] }, key = '', greeted = false;
+  for (;;) {
+    let set;
+    try { set = await settings(); } catch (e) { log('設定を読めませんでした: ' + e.message); if (!key) throw e; }
+    if (set === null || (set && now() >= set.end)) { log('いま見守る予定はありません'); return; }
+    if (set) {
+      // ntfyは12時間で消えるので、古くなったら置き直す
+      if (now() - set.at > 6 * 60 * MIN) {
+        const { at, ...body } = set;
+        await post({ topic: topic + '-set', message: JSON.stringify(body) });
+      }
+      const wait = set.start - now();
+      if (wait > AHEAD) { log('開始まで時間があるので、いったん終わります'); return; }
+      if (wait > 0) { log('開始を待っています'); await sleep(Math.min(wait, 5 * MIN)); continue; }
+
+      const k = [set.lat, set.lon, set.start, set.end].join();
+      if (k !== key) { state = { tracks: [] }; greeted = now() - set.start > 15 * MIN && now() - set.at > 15 * MIN; key = k; }
+      try {
+        const c = K.crop(set.lat, set.lon), fr = await frames(c), age = now() - K.parseTime(fr[2].time);
+        if (age > 40 * MIN) throw new Error('衛星画像が古いままです');
+        const fc = K.forecast(fr, c), msg = judge(state, fc, K.forecast(fr, c, { dthr: 6 }), set, now());
+        const base = { topic, click: page, icon: page && page + 'icon-512.png' };
+        if (msg) {
+          await post({ ...base, title: msg.title, message: `${set.name}\n${msg.message}`, tags: ['star2'], priority: 4 });
+        } else if (!greeted) {
+          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\nいまのところ、30分以内の晴れ間はなさそうです`, tags: ['cloud'], priority: 3 });
+        }
+        greeted = true;
+        log(`確認しました（画像 ${fr[2].time} / 晴れ間 ${fc.gaps.length} / 通知 ${msg ? 'あり' : 'なし'}）`);
+      } catch (e) { log('今回は確認できませんでした: ' + e.message); }
+      if (now() + EVERY - 5e3 > set.end) { log('見守りの時間が終わりました'); return; }
+      if (now() - began > MAX_RUN) { log('長くなったので、次の見守りに交代します'); return; }
+    }
+    // 開始時刻から10分きざみにそろえる
+    const s = set ? set.start : now();
+    await sleep(EVERY - ((now() - s) % EVERY + EVERY) % EVERY);
+  }
+}
+module.exports = { main };
+if (require.main === module) {
+  main({ env: process.env, fetch: globalThis.fetch, now: Date.now, sleep: ms => new Promise(r => setTimeout(r, ms)), log: s => console.log(new Date().toISOString().slice(11, 16) + 'Z ' + s) })
+    .catch(e => { console.error(e.message); process.exit(1); });
+}

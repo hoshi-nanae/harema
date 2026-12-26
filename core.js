@@ -1,0 +1,128 @@
+/* 晴れ間だより 計算部分（アプリ画面と自動見守りの両方で使う共通ファイル） */
+(function (root) {
+  'use strict';
+  var BASE = 'https://www.jma.go.jp/bosai/himawari/data/satimg/';
+  var Z = 6, N = 64 * 256, HALF = 90, W = HALF * 2 + 1;
+  // 雲がないときの海の明るさの目安（1月〜12月）。値が大きいほど冷たい＝高い雲
+  var SEA = [44, 46, 46, 43, 39, 35, 32, 31, 32, 35, 39, 42];
+  var CLEAR_MARGIN = 22;   // 海の明るさ＋この値までを「晴れ間」とみなす
+  var MIN_CLEAR = 5;       // これより短い晴れ間は数えない（分）
+  var MAX_LEAD = 60;       // 何分先まで見るか
+
+  function toPixel(lat, lon) {
+    var s = Math.sin(lat * Math.PI / 180);
+    return [(lon + 180) / 360 * N, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * N];
+  }
+  function toLatLon(x, y) {
+    return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / N))) * 180 / Math.PI, x / N * 360 - 180];
+  }
+  function crop(lat, lon) {
+    var p = toPixel(lat, lon), x0 = Math.floor(p[0]) - HALF, y0 = Math.floor(p[1]) - HALF, tiles = [];
+    for (var ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + W - 1) / 256); ty++)
+      for (var tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + W - 1) / 256); tx++) tiles.push([tx, ty]);
+    return { x0: x0, y0: y0, w: W, cx: p[0] - 0.5 - x0, cy: p[1] - 0.5 - y0, tiles: tiles,
+      kmPerPx: 156.54303 * Math.cos(lat * Math.PI / 180) / 64 };
+  }
+  function tileUrl(time, product, x, y, z) {
+    return BASE + time + '/jp/' + time + '/' + product + '/' + (z || Z) + '/' + x + '/' + y + '.jpg';
+  }
+  function parseTime(t) {
+    return Date.UTC(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8), +t.slice(8, 10), +t.slice(10, 12), +t.slice(12, 14));
+  }
+
+  // 3×3マス平均
+  function smooth(g) {
+    var o = new Float32Array(W * W).fill(NaN);
+    for (var y = 1; y < W - 1; y++) for (var x = 1; x < W - 1; x++) {
+      var s = 0, i = y * W + x;
+      for (var d = -1; d <= 1; d++) s += g[i + d * W - 1] + g[i + d * W] + g[i + d * W + 1];
+      o[i] = s / 9;
+    }
+    return o;
+  }
+  function sample(s, x, y) {
+    var xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    if (xi < 1 || yi < 1 || xi > W - 3 || yi > W - 3) return NaN;
+    var i = yi * W + xi;
+    return (s[i] * (1 - fx) + s[i + 1] * fx) * (1 - fy) + (s[i + W] * (1 - fx) + s[i + W + 1] * fx) * fy;
+  }
+
+  // 画像どうしの似ている度合いを、ずらしながら調べる
+  function corrMap(a, b, cx, cy, h, r) {
+    var n = 2 * r + 1, out = new Float64Array(n * n), m = (2 * h + 1) * (2 * h + 1), x, y;
+    var mb = 0, vb = 0;
+    for (y = -h; y <= h; y++) for (x = -h; x <= h; x++) mb += b[(cy + y) * W + cx + x];
+    mb /= m;
+    for (y = -h; y <= h; y++) for (x = -h; x <= h; x++) { var q = b[(cy + y) * W + cx + x] - mb; vb += q * q; }
+    for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) {
+      var sa = 0, saa = 0, sab = 0;
+      for (y = -h; y <= h; y++) {
+        var ib = (cy + y) * W + cx, ia = (cy + y - dy) * W + cx - dx;
+        for (x = -h; x <= h; x++) { var A = a[ia + x], B = b[ib + x] - mb; sa += A; saa += A * A; sab += A * B; }
+      }
+      var va = saa - sa * sa / m;
+      out[(dy + r) * n + dx + r] = va > 0 && vb > 0 ? sab / Math.sqrt(va * vb) : 0;
+    }
+    return out;
+  }
+  // 雲の動き（1分あたり何マス動くか）。frames は古い順、10分おき
+  function motion(frames, cx, cy) {
+    var r = 10, n = 2 * r + 1, h = 26, vx = 0, vy = 0, peak = 0;
+    for (var pass = 0; pass < 2; pass++) {
+      // 2回目は風上側に寄せて測り直す
+      var lim = HALF - h - r - 2;
+      var ox = Math.max(-lim, Math.min(lim, -vx * 20)), oy = Math.max(-lim, Math.min(lim, -vy * 20));
+      var X = Math.round(cx + ox), Y = Math.round(cy + oy), sum = new Float64Array(n * n), c = 0;
+      X = Math.max(h + r, Math.min(W - 1 - h - r, X)); Y = Math.max(h + r, Math.min(W - 1 - h - r, Y));
+      for (var k = 1; k < frames.length; k++) {
+        var m = corrMap(frames[k - 1].g, frames[k].g, X, Y, h, r), wt = k; c += wt;
+        for (var i = 0; i < m.length; i++) sum[i] += m[i] * wt;
+      }
+      var bi = 0; for (i = 1; i < sum.length; i++) if (sum[i] > sum[bi]) bi = i;
+      var by = Math.floor(bi / n), bx = bi % n, sx = 0, sy = 0; peak = sum[bi] / c;
+      if (bx > 0 && bx < n - 1) { var l = sum[bi - 1], u = sum[bi + 1], dn = l - 2 * sum[bi] + u; if (dn < 0) sx = 0.5 * (l - u) / dn; }
+      if (by > 0 && by < n - 1) { l = sum[bi - n]; u = sum[bi + n]; dn = l - 2 * sum[bi] + u; if (dn < 0) sy = 0.5 * (l - u) / dn; }
+      vx = (bx - r + sx) / 10; vy = (by - r + sy) / 10;
+    }
+    return { vx: vx, vy: vy, score: peak };
+  }
+
+  function clearLevel(frames, month) {
+    var ref = SEA[month], hist = new Uint32Array(256), n = 0;
+    frames.forEach(function (f) { for (var i = 0; i < f.g.length; i++) if (f.g[i] < 250 && f.g[i] > 3) { hist[f.g[i]]++; n++; } });
+    var c = 0, p = 0; for (; p < 256; p++) { c += hist[p]; if (c >= n * 0.02) break; }
+    return Math.max(ref - 10, Math.min(ref + 6, p)) + CLEAR_MARGIN;
+  }
+
+  /* 予測。frames: [{time, g(Uint8Array W*W)}] 古い順に10分おき3枚 */
+  function forecast(frames, c, opt) {
+    opt = opt || {};
+    var last = frames[frames.length - 1], t0 = parseTime(last.time);
+    var month = new Date(t0 + 9 * 3600e3).getUTCMonth();
+    var mv = motion(frames, c.cx, c.cy), thr = clearLevel(frames, month) + (opt.dthr || 0), s = smooth(last.g);
+    var step = 2.5, seq = [], L;
+    for (L = 0; L <= MAX_LEAD + 30; L += step) {
+      var v = sample(s, c.cx - mv.vx * L, c.cy - mv.vy * L);
+      if (isNaN(v)) break;
+      seq.push(v <= thr);
+    }
+    // 1コマだけの途切れはつなぐ
+    for (var i = 1; i < seq.length - 1; i++) if (!seq[i] && seq[i - 1] && seq[i + 1]) seq[i] = true;
+    var gaps = [];
+    for (i = 0; i < seq.length; i++) if (seq[i]) {
+      var j = i; while (j + 1 < seq.length && seq[j + 1]) j++;
+      var len = (j - i + 1) * step;
+      if (len >= MIN_CLEAR && i * step <= MAX_LEAD)
+        gaps.push({ start: t0 + i * step * 60e3, end: t0 + (j + 1) * step * 60e3, open: j === seq.length - 1 });
+      i = j;
+    }
+    var kmh = Math.hypot(mv.vx, mv.vy) * c.kmPerPx * 60;
+    return { time: last.time, t0: t0, clearNow: seq[0], gaps: gaps, vx: mv.vx, vy: mv.vy, score: mv.score, kmh: kmh,
+      from: (Math.atan2(-mv.vx, mv.vy) * 180 / Math.PI + 360) % 360, thr: thr, seq: seq,
+      reliable: mv.score >= 0.45 };
+  }
+
+  var api = { BASE: BASE, W: W, HALF: HALF, crop: crop, tileUrl: tileUrl, parseTime: parseTime, toPixel: toPixel,
+    toLatLon: toLatLon, smooth: smooth, sample: sample, motion: motion, forecast: forecast, clearLevel: clearLevel };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Kirema = api;
+})(typeof self !== 'undefined' ? self : this);

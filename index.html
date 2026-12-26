@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>晴れ間だより</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0e1838">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="晴れ間だより">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+:root{--sky:#0e1838;--panel:#18244c;--line:#33437a;--cloud:#c5d0ea;--text:#eef2fc;--star:#ffdc82;--ink:#1b1a10;color-scheme:dark}
+*{box-sizing:border-box}
+html{background:var(--sky);-webkit-text-size-adjust:100%}
+body{margin:0 auto;max-width:560px;padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 40px);color:var(--text);font:500 16px/1.7 "Zen Maru Gothic","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif}
+h1,h2,p{margin:0}
+h1{font-size:17px;font-weight:700;color:var(--cloud)}
+h2{font-size:18px;font-weight:700}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--star);outline-offset:2px}
+.places{display:flex;gap:8px;overflow-x:auto;margin:12px -16px 0;padding:4px 16px 10px;scrollbar-width:none}
+.places::-webkit-scrollbar{display:none}
+.places button{flex:none;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:22px;background:transparent;white-space:nowrap}
+.places button[aria-pressed=true]{background:var(--cloud);border-color:var(--cloud);color:var(--sky);font-weight:700}
+.hero{margin-top:14px}
+.hero strong{display:block;font-size:30px;line-height:1.35;font-weight:700;text-wrap:balance}
+.hero.good strong{color:var(--star)}
+.hero p{margin-top:4px;color:var(--cloud)}
+.strip{margin-top:18px}
+.bar{position:relative;height:38px;border-radius:10px;overflow:hidden;background:#55659a}
+.bar i{position:absolute;top:0;bottom:0;background:var(--star)}
+.scale{display:flex;justify-content:space-between;margin-top:4px;font-size:13px;color:var(--cloud);font-variant-numeric:tabular-nums}
+.key{display:flex;gap:16px;margin-top:2px;font-size:13px;color:var(--cloud)}
+.key span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:#55659a}
+.key span:first-child::before{background:var(--star)}
+figure{margin:20px 0 0}
+canvas{display:block;width:100%;aspect-ratio:1;border-radius:14px;background:#0a1128}
+figcaption{margin-top:6px;font-size:13px;line-height:1.6;color:var(--cloud)}
+.panel{margin-top:24px;padding:18px 16px;border-radius:16px;background:var(--panel)}
+.times{display:flex;align-items:center;gap:10px;margin-top:12px}
+.times label{flex:1;min-width:0;font-size:13px;color:var(--cloud)}
+.times input{display:block;width:100%;height:48px;margin-top:2px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--sky);color:var(--text);font-size:18px}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:16px;cursor:pointer}
+.switch small{display:block;font-size:13px;line-height:1.5;color:var(--cloud)}
+.switch input{appearance:none;-webkit-appearance:none;flex:none;width:54px;height:32px;margin:0;border-radius:16px;background:#55659a;position:relative;transition:background .15s}
+.switch input::after{content:"";position:absolute;left:3px;top:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .15s}
+.switch input:checked{background:var(--star)}
+.switch input:checked::after{transform:translateX(22px)}
+.main,.sub{width:100%;min-height:50px;border-radius:12px}
+.main{margin-top:18px;border:0;background:var(--star);color:var(--ink);font-weight:700}
+.main:disabled{opacity:.45}
+.sub{margin-top:10px;border:1px solid var(--line);background:transparent}
+.state{margin-top:14px;font-size:15px}
+.state:empty{display:none}
+.note{margin-top:10px;font-size:14px;line-height:1.7;color:var(--cloud)}
+details{margin-top:24px;padding:4px 16px 0;border-top:1px solid var(--line)}
+summary{min-height:48px;display:flex;align-items:center;font-weight:700;cursor:pointer}
+details ol{margin:0;padding-left:1.4em}
+details li{margin-bottom:10px}
+code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:var(--panel);font:15px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+.home{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:14px}
+.home input{width:100%;height:48px;margin-top:10px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--sky);font-size:16px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<h1>晴れ間だより</h1>
+<div class="places" id="places" role="group" aria-label="会場"></div>
+
+<div class="home" id="home" hidden>
+  <h2>自宅の場所を入れてください</h2>
+  <p class="note">場所はこのiPhoneの中に、およそ1kmの粗さで保存します。</p>
+  <button class="main" id="hereHome">いまいる場所を自宅にする</button>
+  <input id="homeText" inputmode="text" placeholder="または 緯度, 経度" aria-label="自宅の緯度と経度">
+  <button class="sub" id="saveHome">この緯度・経度で保存</button>
+  <p class="note" id="homeMsg" role="status"></p>
+</div>
+
+<main id="main">
+<section class="hero" id="hero" aria-live="polite"><strong id="head">衛星画像を見ています</strong><p id="body"></p></section>
+<section class="strip" aria-label="これから60分の予想">
+  <div class="bar" id="bar"></div>
+  <div class="scale" id="scale"></div>
+  <div class="key"><span>晴れ間</span><span>雲</span></div>
+</section>
+<figure>
+  <canvas id="map" width="1040" height="1040" role="img" aria-label="会場のまわりのひまわり画像"></canvas>
+  <figcaption id="cap"></figcaption>
+</figure>
+
+<section class="panel">
+  <h2>通知で知らせる</h2>
+  <div class="times">
+    <label>はじめ<input type="time" id="t1" value="19:00"></label>
+    <label>おわり<input type="time" id="t2" value="21:00"></label>
+  </div>
+  <label class="switch"><span>10分ごとにくり返し知らせる<small>オフなら、予想が変わったときだけ届きます</small></span><input type="checkbox" role="switch" id="rep"></label>
+  <button class="main" id="set"></button>
+  <button class="sub" id="stop" hidden>見守りをやめる</button>
+  <p class="state" id="state" role="status"></p>
+</section>
+</main>
+
+<details id="setup">
+  <summary>通知の準備</summary>
+  <ol>
+    <li>この合言葉をコピーします。ほかの人には見せないでください。<code id="topic"></code><button class="sub" id="copy">合言葉をコピー</button></li>
+    <li>ntfyアプリで「＋」を押し、合言葉を Topic name に貼って Subscribe を押します。</li>
+    <li>GitHubのこのリポジトリで Settings → Secrets and variables → Actions → New repository secret を開き、Name に <b>NTFY_TOPIC</b>、Secret に合言葉を入れます。</li>
+    <li>試しに送って、iPhoneに届くか確かめます。<button class="sub" id="test">テスト通知を送る</button></li>
+  </ol>
+  <p class="note" id="setupMsg" role="status"></p>
+  <button class="sub" id="useTopic">別の端末の合言葉を使う</button>
+  <button class="sub" id="editHome">自宅の場所を変える</button>
+</details>
+
+<p class="note" style="margin-top:24px">予想は、雲がいまの向きと速さのまま流れるとした目安です。雲は途中で形が変わるので、ずれることがあります。<br>画像：気象庁ホームページ（ひまわり）を加工して作成</p>
+
+<script src="core.js"></script>
+<script src="coast.js"></script>
+<script>
+(function () {
+'use strict';
+var K = Kirema, MIN = 60e3, NTFY = 'https://ntfy.sh', $ = function (id) { return document.getElementById(id); };
+var PLACES = [
+  { id: 'home', name: '自宅' },
+  { id: 'bios', name: 'ビオスの丘', lat: 26.4218, lon: 127.7966 },
+  { id: 'rycom', name: 'イオンモール沖縄ライカム', lat: 26.3145, lon: 127.7965 },
+  { id: 'heiwa', name: '平和創造の森公園', lat: 26.0842, lon: 127.6875 },
+  { id: 'kenmin', name: '県民の森', lat: 26.5112, lon: 127.9066 },
+  { id: 'kurashi', name: '暮らしの発酵', lat: 26.3064, lon: 127.7953 },
+  { id: 'kaichu', name: '海中道路', lat: 26.3325, lon: 127.9291 },
+  { id: 'nakagusuku', name: '中城城跡', lat: 26.2835, lon: 127.7997 },
+  { id: 'here', name: '今いる場所' }
+];
+var store = {
+  get: function (k) { try { return JSON.parse(localStorage.getItem('kirema.' + k)); } catch (e) { return null; } },
+  set: function (k, v) { try { localStorage.setItem('kirema.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+};
+var home = store.get('home'), topic = store.get('topic'), here = null, cur = store.get('place') || 'home', watch = store.get('watch'), turn = 0, view = null;
+if (!PLACES.some(function (p) { return p.id === cur; }) || cur === 'here') cur = 'home';
+if (!topic) {
+  var a = new Uint8Array(20); crypto.getRandomValues(a);
+  topic = 'kirema-' + Array.from(a, function (b) { return 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]; }).join('');
+  store.set('topic', topic);
+}
+
+function hm(t) { var d = new Date(t + 9 * 36e5); return d.getUTCHours() + ':' + ('0' + d.getUTCMinutes()).slice(-2); }
+function near(t) { return hm(Math.round(t / (5 * MIN)) * 5 * MIN); }
+function r5(m) { return Math.max(5, Math.round(m / 5) * 5); }
+function place() {
+  var p = PLACES.find(function (q) { return q.id === cur; });
+  if (cur === 'home') return home && { id: 'home', name: '自宅', lat: home.lat, lon: home.lon };
+  if (cur === 'here') return here && { id: 'here', name: '今いる場所', lat: here.lat, lon: here.lon };
+  return p;
+}
+function inArea(lat, lon) { return lat > 21 && lat < 47 && lon > 121 && lon < 150; }
+function locate() {
+  return new Promise(function (ok, ng) {
+    if (!navigator.geolocation) return ng(new Error('この端末では位置を調べられません'));
+    navigator.geolocation.getCurrentPosition(function (g) {
+      var q = { lat: +g.coords.latitude.toFixed(2), lon: +g.coords.longitude.toFixed(2) };
+      inArea(q.lat, q.lon) ? ok(q) : ng(new Error('日本のまわりだけで使えます'));
+    }, function () { ng(new Error('位置がわかりませんでした。設定の「位置情報サービス」でSafariを許可してください')); }, { timeout: 15e3, maximumAge: 60e3 });
+  });
+}
+
+/* ---- 会場えらび ---- */
+PLACES.forEach(function (p) {
+  var b = document.createElement('button');
+  b.textContent = p.name; b.dataset.id = p.id;
+  b.onclick = function () {
+    cur = p.id;
+    if (p.id !== 'here') { store.set('place', p.id); show(); return; }
+    show();
+    locate().then(function (q) { here = q; if (cur === 'here') show(); }, function (e) { if (cur === 'here') say('場所がわかりません', e.message); });
+  };
+  $('places').appendChild(b);
+});
+function say(h, b, good) { $('head').textContent = h; $('body').textContent = b || ''; $('hero').classList.toggle('good', !!good); }
+function show() {
+  document.querySelectorAll('#places button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.id === cur); });
+  var p = place(); $('home').hidden = !(cur === 'home' && !home); $('main').hidden = cur === 'home' && !home;
+  view = null; $('bar').innerHTML = $('scale').innerHTML = $('cap').textContent = ''; $('map').getContext('2d').clearRect(0, 0, 1040, 1040);
+  say(p ? '衛星画像を見ています' : '今いる場所を調べています'); label();
+  if (p) refresh();
+}
+
+/* ---- 自宅 ---- */
+function saveHome(q) { home = q; store.set('home', q); $('homeMsg').textContent = ''; cur = 'home'; store.set('place', 'home'); show(); }
+$('hereHome').onclick = function () { $('homeMsg').textContent = '位置を調べています'; locate().then(saveHome, function (e) { $('homeMsg').textContent = e.message; }); };
+$('saveHome').onclick = function () {
+  var m = $('homeText').value.normalize('NFKC').match(/(-?\d+(?:\.\d+)?)[^\d.-]+(-?\d+(?:\.\d+)?)/), la = m && +(+m[1]).toFixed(2), lo = m && +(+m[2]).toFixed(2);
+  if (!m || !inArea(la, lo)) { $('homeMsg').textContent = '「26.5, 127.9」のように、緯度、経度の順に入れてください'; return; }
+  saveHome({ lat: la, lon: lo });
+};
+$('editHome').onclick = function () { cur = 'home'; home = null; show(); scrollTo(0, 0); };
+
+/* ---- 衛星画像と予想 ---- */
+function getJson(u) { return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
+function tile(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(function (b) {
+  return new Promise(function (ok, ng) { var i = new Image(), s = URL.createObjectURL(b); i.onload = function () { ok(i); URL.revokeObjectURL(s); }; i.onerror = ng; i.src = s; }); }); }
+function picture(time, product, c) {
+  var cv = document.createElement('canvas'); cv.width = cv.height = K.W;
+  var g = cv.getContext('2d', { willReadFrequently: true });
+  return Promise.all(c.tiles.map(function (t) { return tile(K.tileUrl(time, product, t[0], t[1])).then(function (im) { g.drawImage(im, t[0] * 256 - c.x0, t[1] * 256 - c.y0); }); }))
+    .then(function () { return cv; });
+}
+function frame(time, c) {
+  return picture(time, 'B13/TBB', c).then(function (cv) {
+    var d = cv.getContext('2d').getImageData(0, 0, K.W, K.W).data, g = new Uint8Array(K.W * K.W);
+    for (var i = 0; i < g.length; i++) g[i] = d[i * 4];
+    return { time: time, g: g };
+  });
+}
+function sunHeight(t, lat, lon) {
+  var d = (t - Date.UTC(2000, 0, 1, 12)) / 864e5, r = Math.PI / 180, g = (357.529 + 0.98560028 * d) * r;
+  var L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * r, e = 23.439 * r;
+  var ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), de = Math.asin(Math.sin(e) * Math.sin(L));
+  var h = (280.46062 + 360.98564737 * d + lon) * r - ra;
+  return Math.asin(Math.sin(lat * r) * Math.sin(de) + Math.cos(lat * r) * Math.cos(de) * Math.cos(h)) / r;
+}
+function refresh() {
+  var p = place(), me = ++turn; if (!p) return;
+  var c = K.crop(p.lat, p.lon);
+  getJson(K.BASE + 'targetTimes_jp.json').then(function (list) {
+    list = list.map(function (t) { return t.validtime; }).sort();
+    function attempt(back) {
+      var t = list[list.length - back], t0 = K.parseTime(t);
+      var ts = [20, 10, 0].map(function (m) { return list.reduce(function (a, b) { return Math.abs(K.parseTime(b) - t0 + m * MIN) < Math.abs(K.parseTime(a) - t0 + m * MIN) ? b : a; }); });
+      var day = sunHeight(t0, p.lat, p.lon) > 8;
+      return Promise.all(ts.map(function (x) { return frame(x, c); }).concat(day ? picture(t, 'REP/ETC', c) : null)).then(function (r) {
+        return { p: p, c: c, frames: r.slice(0, 3), day: r[3], fc: K.forecast(r.slice(0, 3), c) };
+      }).catch(function (e) { if (back < 3) return attempt(back + 1); throw e; });
+    }
+    return attempt(1);
+  }).then(function (v) { if (me === turn) { view = v; draw(); } })
+    .catch(function () { if (me === turn && !view) say('衛星画像を読めませんでした', '電波のよいところで開き直すか、少し待ってください。'); });
+}
+function wind(d) { return ['北', '北東', '東', '南東', '南', '南西', '西', '北西'][Math.round(d / 45) % 8]; }
+function draw() {
+  if (!view) return;
+  var fc = view.fc, now = Date.now(), old = now - fc.t0 > 40 * MIN;
+  var gaps = fc.gaps.filter(function (g) { return g.end > now + 2 * MIN && g.start < now + 60 * MIN; }), g = gaps[0];
+  var on = g && g.start <= now + 2 * MIN;
+  if (!fc.reliable) gaps = on ? [g] : [];
+  function len(q) { var m = (q.end - Math.max(q.start, now)) / MIN; return q.open || m >= 60 ? 'しばらく続きそう' : r5(m) + '分くらい続きそう'; }
+  if (old) say('新しい衛星画像を待っています', hm(fc.t0) + 'の画像が最後です。');
+  else if (on) say('いま晴れ間です', (len(g)[0] === 'し' ? '' : 'あと') + len(g) + 'です。', true);
+  else if (gaps[0]) say('あと約' + r5((g.start - now) / MIN) + '分で晴れ間', near(g.start) + 'ごろから、' + len(g) + 'です。', true);
+  else if (!fc.reliable) say('いまは予想がむずかしい空です', '雲の動きがはっきり読み取れません。');
+  else say('60分以内の晴れ間はなさそう', '新しい画像が出るたびに見直します。');
+
+  $('bar').innerHTML = '';
+  if (!old) gaps.forEach(function (q) {
+    var i = document.createElement('i'), s = Math.max(0, (q.start - now) / MIN / 60), e = Math.min(1, (q.end - now) / MIN / 60);
+    i.style.left = s * 100 + '%'; i.style.width = (e - s) * 100 + '%'; $('bar').appendChild(i);
+  });
+  $('scale').innerHTML = [0, 15, 30, 45, 60].map(function (m) { return '<span>' + (m ? hm(now + m * MIN) : 'いま') + '</span>'; }).join('');
+  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから会場に来ます。黄色いところが晴れ間です。';
+  map(gaps, now);
+}
+function map(gaps, now) {
+  var v = view, c = v.c, fc = v.fc, cv = $('map'), g = cv.getContext('2d'), R = Math.max(38, Math.min(62, Math.hypot(fc.vx, fc.vy) * 90)), S = cv.width / (2 * R), ox = c.cx + .5 - R, oy = c.cy + .5 - R;
+  function X(x) { return (x - ox) * S; } function Y(y) { return (y - oy) * S; }
+  var src = v.day;
+  if (!src) {
+    src = document.createElement('canvas'); src.width = src.height = K.W;
+    var sg = src.getContext('2d'), im = sg.createImageData(K.W, K.W), f = v.frames[2].g;
+    for (var i = 0; i < f.length; i++) {
+      var q = Math.max(0, Math.min(1, (f[i] - (fc.thr - 24)) / 56));
+      im.data[i * 4] = 14 + 228 * q; im.data[i * 4 + 1] = 26 + 219 * q; im.data[i * 4 + 2] = 66 + 186 * q; im.data[i * 4 + 3] = 255;
+    }
+    sg.putImageData(im, 0, 0);
+  }
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.fillStyle = '#0a1128'; g.fillRect(0, 0, cv.width, cv.height);
+  g.drawImage(src, -ox * S, -oy * S, K.W * S, K.W * S);
+  g.lineJoin = g.lineCap = 'round';
+  g.beginPath();
+  COAST.forEach(function (r) { r.forEach(function (q, k) { var p = K.toPixel(q[0], q[1]); g[k ? 'lineTo' : 'moveTo'](X(p[0] - c.x0), Y(p[1] - c.y0)); }); });
+  g.strokeStyle = 'rgba(8,14,36,.75)'; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#8fe0c4'; g.lineWidth = 2.5; g.stroke();
+
+  // 風上へのびる線。いまの時刻に合わせて、古い画像のぶんだけ先にずらす
+  var lag = (now - fc.t0) / MIN, px = fc.vx, py = fc.vy;
+  function at(m) { return [X(c.cx + .5 - px * (m + lag)), Y(c.cy + .5 - py * (m + lag))]; }
+  function line(a, b, col, w) { var p = at(a), q = at(b); g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.strokeStyle = col; g.lineWidth = w; g.stroke(); }
+  if (fc.reliable && fc.kmh > 5 && lag < 40) {
+    line(0, 60, 'rgba(8,14,36,.8)', 14); line(0, 60, '#fff', 6);
+    gaps.forEach(function (q) { var a = Math.max(0, (q.start - now) / MIN), b = Math.min(60, (q.end - now) / MIN); line(a, b, '#1b1a10', 24); line(a, b, '#ffdc82', 16); });
+    g.font = '700 30px "Zen Maru Gothic","Hiragino Sans",sans-serif'; g.textBaseline = 'middle';
+    var n = Math.hypot(px, py), nx = -py / n, ny = px / n; if (nx < 0) { nx = -nx; ny = -ny; }
+    [30, 60].forEach(function (m) {
+      var p = at(m), t = m + '分後'; g.beginPath(); g.arc(p[0], p[1], 10, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#0a1128'; g.stroke();
+      g.lineWidth = 8; g.strokeText(t, p[0] + nx * 26, p[1] + ny * 26); g.fillText(t, p[0] + nx * 26, p[1] + ny * 26);
+    });
+  }
+  var vx = X(c.cx + .5), vy = Y(c.cy + .5);
+  g.beginPath(); g.arc(vx, vy, 17, 0, 7); g.fillStyle = '#ff7a6b'; g.fill(); g.lineWidth = 6; g.strokeStyle = '#fff'; g.stroke();
+}
+
+/* ---- 見守りの設定 ---- */
+function windowOf() {
+  function at(v, d) { var m = v.split(':'); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), +m[0], +m[1]) - 9 * 36e5; }
+  if (!$('t1').value || !$('t2').value || $('t1').value === $('t2').value) return null;
+  var j = new Date(Date.now() + 9 * 36e5), s = at($('t1').value, j), e = at($('t2').value, j);
+  if (e <= s) { if (Date.now() < e) s -= 864e5; else e += 864e5; }
+  if (e <= Date.now() + 5 * MIN) { s += 864e5; e += 864e5; }
+  return { start: s, end: e };
+}
+function when(w) { var d = new Date(w.start + 9 * 36e5); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '（' + '日月火水木金土'[d.getUTCDay()] + '）' + hm(w.start) + '〜' + hm(w.end); }
+function label() {
+  var w = windowOf(), p = place();
+  $('set').textContent = w ? when(w) + ' を見守る' : '時刻を入れてください'; $('set').disabled = !w || !p;
+  var on = watch && watch.end > Date.now();
+  $('stop').hidden = !on;
+  if (on) $('state').textContent = watch.name + '、' + when(watch) + ' の見守りを予約しています。';
+}
+function send(body) { return fetch(NTFY, { method: 'POST', body: JSON.stringify(body) }).then(function (r) { if (!r.ok) throw new Error(r.status); }); }
+$('t1').oninput = $('t2').oninput = label;
+$('rep').checked = !!store.get('rep');
+$('rep').onchange = function () { store.set('rep', $('rep').checked); };
+$('set').onclick = function () {
+  var w = windowOf(), p = place(); if (!w || !p) return;
+  var s = { name: p.name, lat: p.lat, lon: p.lon, start: w.start, end: w.end, repeat: $('rep').checked };
+  $('set').disabled = true; $('state').textContent = '予約しています';
+  send({ topic: topic + '-set', message: JSON.stringify(s) }).then(function () {
+    watch = s; store.set('watch', s); label();
+    if (w.start - Date.now() < 60 * MIN) $('state').textContent += ' 見守りが動き出すまで、10分から1時間ほどかかることがあります。急ぐときは、GitHubの Actions で Run workflow を押してください。';
+  }, function () { $('state').textContent = '予約できませんでした。電波を確かめて、もう一度押してください。'; }).then(function () { $('set').disabled = false; });
+};
+$('stop').onclick = function () {
+  send({ topic: topic + '-set', message: '{"off":true}' }).then(function () { watch = null; store.set('watch', null); label(); $('state').textContent = '見守りをやめました。'; },
+    function () { $('state').textContent = 'やめられませんでした。電波を確かめて、もう一度押してください。'; });
+};
+
+/* ---- 準備 ---- */
+$('topic').textContent = topic;
+$('copy').onclick = function () { navigator.clipboard.writeText(topic).then(function () { $('setupMsg').textContent = 'コピーしました。'; }, function () { $('setupMsg').textContent = '合言葉を長押ししてコピーしてください。'; }); };
+$('test').onclick = function () {
+  send({ topic: topic, title: 'テスト通知', message: '晴れ間だよりから届きました', tags: ['star2'], click: location.href.split('#')[0] })
+    .then(function () { $('setupMsg').textContent = '送りました。iPhoneに届けば準備完了です。'; store.set('ready', true); }, function () { $('setupMsg').textContent = '送れませんでした。電波を確かめて、もう一度押してください。'; });
+};
+$('useTopic').onclick = function () {
+  var t = prompt('使いたい合言葉を貼ってください'); if (t === null) return; t = t.trim();
+  if (!/^[-_A-Za-z0-9]{8,60}$/.test(t)) { $('setupMsg').textContent = '合言葉の形が違うようです。'; return; }
+  topic = t; store.set('topic', t); $('topic').textContent = t; $('setupMsg').textContent = '合言葉を変えました。';
+};
+$('setup').open = !store.get('ready');
+
+show();
+setInterval(function () { if (!document.hidden) { label(); draw(); refresh(); } }, 150e3);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { label(); draw(); refresh(); } });
+})();
+</script>
+</body>
+</html>
