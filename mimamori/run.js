@@ -5,6 +5,14 @@ const K = require('../core.js'), jpeg = require('./jpeg.js'), { judge, hm } = re
 const MIN = 60e3, EVERY = 10 * MIN, AHEAD = 90 * MIN, MAX_RUN = 330 * MIN;
 const NTFY = 'https://ntfy.sh';
 
+async function unlock(text, topic) {
+  try {
+    const b = Buffer.from(text, 'base64'), c = globalThis.crypto.subtle;
+    const key = await c.importKey('raw', await c.digest('SHA-256', new TextEncoder().encode(topic)), 'AES-GCM', false, ['decrypt']);
+    return JSON.parse(new TextDecoder().decode(await c.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, key, b.subarray(12))));
+  } catch (e) { throw new Error('アプリの合言葉と、Secret の NTFY_TOPIC が違うようです'); }
+}
+
 async function main(d) {
   const { env, now, sleep, log } = d, topic = (env.NTFY_TOPIC || '').trim();
   if (!/^[-_A-Za-z0-9]{8,60}$/.test(topic)) throw new Error('Secret の NTFY_TOPIC がまだ入っていないか、形が違います');
@@ -63,6 +71,19 @@ async function main(d) {
     }
   }
 
+  // アプリからの頼みごと（合言葉で暗号化してある）を受け取り、ntfyに置く
+  const order = d.order && d.order();
+  if (order) {
+    const req = await unlock(order, topic);
+    if (req.test) {
+      await post({ topic, title: 'テスト通知', message: '晴れ間だよりから届きました', tags: ['star2'], click: page, icon: page && page + 'icon-512.png' });
+      log('テスト通知を送りました'); return;
+    }
+    await post({ topic: topic + '-set', message: JSON.stringify(req) });
+    log('予約を受け取りました');
+    if (req.off) return;
+  }
+
   // ほかの見守りがもう動いていたら、まかせて終わる
   if (env.GITHUB_TOKEN && env.GITHUB_RUN_ID) {
     try {
@@ -113,6 +134,9 @@ async function main(d) {
 }
 module.exports = { main };
 if (require.main === module) {
-  main({ env: process.env, fetch: globalThis.fetch, now: Date.now, sleep: ms => new Promise(r => setTimeout(r, ms)), log: s => console.log(new Date().toISOString().slice(11, 16) + 'Z ' + s) })
+  const order = () => {
+    try { return JSON.parse(require('fs').readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).inputs.order || ''; } catch (e) { return ''; }
+  };
+  main({ order, env: process.env, fetch: globalThis.fetch, now: Date.now, sleep: ms => new Promise(r => setTimeout(r, ms)), log: s => console.log(new Date().toISOString().slice(11, 16) + 'Z ' + s) })
     .catch(e => { console.error(e.message); process.exit(1); });
 }

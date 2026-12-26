@@ -54,7 +54,7 @@ figcaption{margin-top:6px;font-size:13px;line-height:1.6;color:var(--cloud)}
 .switch input:checked::after{transform:translateX(22px)}
 .main,.sub{width:100%;min-height:50px;border-radius:12px}
 .main{margin-top:18px;border:0;background:var(--star);color:var(--ink);font-weight:700}
-.main:disabled{opacity:.45}
+.main:disabled,.sub:disabled{opacity:.45}
 .sub{margin-top:10px;border:1px solid var(--line);background:transparent}
 .state{margin-top:14px;font-size:15px}
 .state:empty{display:none}
@@ -65,7 +65,7 @@ details ol{margin:0;padding-left:1.4em}
 details li{margin-bottom:10px}
 code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:var(--panel);font:15px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .home{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:14px}
-.home input{width:100%;height:48px;margin-top:10px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--sky);font-size:16px}
+.home input,#token{width:100%;height:48px;margin-top:10px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--sky);font-size:16px}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -114,6 +114,8 @@ code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:v
     <li>この合言葉をコピーします。ほかの人には見せないでください。<code id="topic"></code><button class="sub" id="copy">合言葉をコピー</button></li>
     <li>ntfyアプリで「＋」を押し、合言葉を Topic name に貼って Subscribe を押します。</li>
     <li>GitHubのこのリポジトリで Settings → Secrets and variables → Actions → New repository secret を開き、Name に <b>NTFY_TOPIC</b>、Secret に合言葉を入れます。</li>
+    <li>GitHubで、このアプリ専用の鍵（Fine-grained token）を作って貼ります。許可するのはこのリポジトリの Actions（Read and write）だけです。鍵はこのiPhoneの中だけに保存します。
+      <input id="token" type="password" autocomplete="off" placeholder="github_pat_…" aria-label="GitHubの鍵"><button class="sub" id="saveToken">鍵を保存</button><span id="tokenNow"></span></li>
     <li>試しに送って、iPhoneに届くか確かめます。<button class="sub" id="test">テスト通知を送る</button></li>
   </ol>
   <p class="note" id="setupMsg" role="status"></p>
@@ -144,7 +146,7 @@ var store = {
   get: function (k) { try { return JSON.parse(localStorage.getItem('kirema.' + k)); } catch (e) { return null; } },
   set: function (k, v) { try { localStorage.setItem('kirema.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 };
-var home = store.get('home'), topic = store.get('topic'), here = null, cur = store.get('place') || 'home', watch = store.get('watch'), turn = 0, view = null;
+var token = store.get('token'), home = store.get('home'), topic = store.get('topic'), here = null, cur = store.get('place') || 'home', watch = store.get('watch'), turn = 0, view = null;
 if (!PLACES.some(function (p) { return p.id === cur; }) || cur === 'here') cur = 'home';
 if (!topic) {
   var a = new Uint8Array(20); crypto.getRandomValues(a);
@@ -323,31 +325,81 @@ function label() {
   $('stop').hidden = !on;
   if (on) $('state').textContent = watch.name + '、' + when(watch) + ' の見守りを予約しています。';
 }
-function send(body) { return fetch(NTFY, { method: 'POST', body: JSON.stringify(body) }).then(function (r) { if (!r.ok) throw new Error(r.status); }); }
+/* アプリ → GitHub → ntfy の順に送る。中身は合言葉で暗号化する */
+var owner = location.hostname.split('.')[0], repo = location.pathname.split('/')[1];
+function send(body) {
+  if (!token) return Promise.reject(new Error('先に「通知の準備」で、GitHubの鍵を入れてください。'));
+  var te = new TextEncoder(), iv = crypto.getRandomValues(new Uint8Array(12)), c = crypto.subtle;
+  return c.digest('SHA-256', te.encode(topic)).then(function (h) { return c.importKey('raw', h, 'AES-GCM', false, ['encrypt']); })
+    .then(function (k) { return c.encrypt({ name: 'AES-GCM', iv: iv }, k, te.encode(JSON.stringify(body))); })
+    .then(function (e) {
+      var order = btoa(String.fromCharCode.apply(null, iv) + String.fromCharCode.apply(null, new Uint8Array(e)));
+      return fetch('https://api.github.com/repos/' + owner + '/' + repo + '/actions/workflows/mimamori.yml/dispatches', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref: 'main', inputs: { order: order } }) });
+    }).then(function (r) {
+      if (r.ok) return;
+      if (r.status === 401) throw new Error('GitHubの鍵が違うか、期限が切れています。「通知の準備」で入れ直してください。');
+      if (r.status === 403 || r.status === 404) throw new Error('GitHubの鍵に許可が足りません。' + repo + ' を選び、Actions を Read and write にして作り直してください。');
+      if (r.status === 422) throw new Error('GitHubの mimamori.yml が古いようです。新しいものに置き換えてください。');
+      throw new Error('GitHubにつながりませんでした（' + r.status + '）。少し待って、もう一度押してください。');
+    }, function () { throw new Error('GitHubにつながりませんでした。電波を確かめて、もう一度押してください。'); });
+}
+// ntfyに届いたかを、2分ほど見にいく（読むだけ）
+function arrived(name, hit) {
+  var until = Date.now() + 130e3;
+  return new Promise(function (ok, ng) {
+    (function look() {
+      setTimeout(function () {
+        fetch(NTFY + '/' + name + '/json?poll=1&since=10m').then(function (r) { return r.text(); }).then(function (t) {
+          return t.split('\n').some(function (l) { try { return hit(JSON.parse(l)); } catch (e) { return false; } });
+        }).catch(function () { return false; }).then(function (y) {
+          if (y) ok(); else if (Date.now() < until) look();
+          else ng(new Error('GitHubには送れましたが、まだ届いていません。GitHubの Actions の画面と、NTFY_TOPIC が同じ合言葉かを確かめてください。'));
+        });
+      }, 6e3);
+    })();
+  });
+}
 $('t1').oninput = $('t2').oninput = label;
 $('rep').checked = !!store.get('rep');
 $('rep').onchange = function () { store.set('rep', $('rep').checked); };
 $('set').onclick = function () {
   var w = windowOf(), p = place(); if (!w || !p) return;
   var s = { name: p.name, lat: p.lat, lon: p.lon, start: w.start, end: w.end, repeat: $('rep').checked };
-  $('set').disabled = true; $('state').textContent = '予約しています';
-  send({ topic: topic + '-set', message: JSON.stringify(s) }).then(function () {
-    watch = s; store.set('watch', s); label();
-    if (w.start - Date.now() < 60 * MIN) $('state').textContent += ' 見守りが動き出すまで、10分から1時間ほどかかることがあります。急ぐときは、GitHubの Actions で Run workflow を押してください。';
-  }, function () { $('state').textContent = '予約できませんでした。電波を確かめて、もう一度押してください。'; }).then(function () { $('set').disabled = false; });
+  s.id = Math.random().toString(36).slice(2, 10);
+  $('set').disabled = true; $('state').textContent = 'GitHubに送っています';
+  send(s).then(function () {
+    $('state').textContent = '予約が届くのを待っています。1分ほどかかります。';
+    return arrived(topic + '-set', function (m) { return m.event === 'message' && JSON.parse(m.message).id === s.id; });
+  }).then(function () { watch = s; store.set('watch', s); label(); }, function (e) { $('state').textContent = e.message; })
+    .then(function () { $('set').disabled = false; });
 };
 $('stop').onclick = function () {
-  send({ topic: topic + '-set', message: '{"off":true}' }).then(function () { watch = null; store.set('watch', null); label(); $('state').textContent = '見守りをやめました。'; },
-    function () { $('state').textContent = 'やめられませんでした。電波を確かめて、もう一度押してください。'; });
+  $('stop').disabled = true; $('state').textContent = 'GitHubに送っています';
+  send({ off: true }).then(function () { watch = null; store.set('watch', null); label(); $('state').textContent = '見守りをやめました。止まるまで10分ほどかかることがあります。'; },
+    function (e) { $('state').textContent = e.message; }).then(function () { $('stop').disabled = false; });
 };
 
 /* ---- 準備 ---- */
 $('topic').textContent = topic;
 $('copy').onclick = function () { navigator.clipboard.writeText(topic).then(function () { $('setupMsg').textContent = 'コピーしました。'; }, function () { $('setupMsg').textContent = '合言葉を長押ししてコピーしてください。'; }); };
 $('test').onclick = function () {
-  send({ topic: topic, title: 'テスト通知', message: '晴れ間だよりから届きました', tags: ['star2'], click: location.href.split('#')[0] })
-    .then(function () { $('setupMsg').textContent = '送りました。iPhoneに届けば準備完了です。'; store.set('ready', true); }, function () { $('setupMsg').textContent = '送れませんでした。電波を確かめて、もう一度押してください。'; });
+  var t0 = Date.now() / 1000 - 5;
+  $('test').disabled = true; $('setupMsg').textContent = 'GitHubに送っています';
+  send({ test: true }).then(function () {
+    $('setupMsg').textContent = '通知を待っています。1分ほどかかります。';
+    return arrived(topic, function (m) { return m.event === 'message' && m.time >= t0 && m.title === 'テスト通知'; });
+  }).then(function () { $('setupMsg').textContent = '送れました。iPhoneに通知が出ていれば準備完了です。'; store.set('ready', true); }, function (e) { $('setupMsg').textContent = e.message; })
+    .then(function () { $('test').disabled = false; });
 };
+$('saveToken').onclick = function () {
+  var t = $('token').value.trim();
+  if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)) { $('setupMsg').textContent = '鍵の形が違うようです。github_pat_ で始まる文字を、最後まで貼ってください。'; return; }
+  token = t; store.set('token', t); $('token').value = ''; tokenState(); $('setupMsg').textContent = '鍵を保存しました。';
+};
+function tokenState() { $('tokenNow').textContent = token ? '鍵は保存済みです。変えるときだけ貼ってください。' : ''; }
+tokenState();
 $('useTopic').onclick = function () {
   var t = prompt('使いたい合言葉を貼ってください'); if (t === null) return; t = t.trim();
   if (!/^[-_A-Za-z0-9]{8,60}$/.test(t)) { $('setupMsg').textContent = '合言葉の形が違うようです。'; return; }
