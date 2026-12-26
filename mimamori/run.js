@@ -125,9 +125,9 @@ async function main(d) {
         const fc = K.forecast(fr, c), msg = judge(state, fc, K.forecast(fr, c, { dthr: 6 }), set, now());
         const base = { topic, click: page, icon: page && page + 'icon-512.png' };
         if (msg) {
-          await post({ ...base, title: msg.title, message: `${set.name}\n${msg.message}`, tags: ['star2'], priority: 4 });
+          await post({ ...base, title: msg.title, message: `${set.name}\n${msg.message}`, tags: ['star2'] });
         } else if (!greeted) {
-          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\nいまのところ、30分以内の晴れ間はなさそうです`, tags: ['cloud'], priority: 3 });
+          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\nいまのところ、30分以内の晴れ間はなさそうです`, tags: ['cloud'] });
         }
         greeted = true;
         log(`確認しました（画像 ${fr[2].time} / 晴れ間 ${fc.gaps.length} / 通知 ${msg ? 'あり' : 'なし'}）`);
