@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '3-59/10 * * * *'
   workflow_dispatch:
+    inputs:
+      order:
+        description: アプリが使う欄です（空のままで大丈夫）
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
