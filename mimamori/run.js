@@ -2,7 +2,7 @@
 /* 晴れ間だより 見守り役（GitHub Actions で動く）
    記録は誰でも見られるので、会場名や場所はログに出さない */
 const K = require('../core.js'), jpeg = require('./jpeg.js'), { judge, hm } = require('./judge.js');
-const MIN = 60e3, EVERY = 10 * MIN, AHEAD = 90 * MIN, MAX_RUN = 330 * MIN;
+const MIN = 60e3, EVERY = 10 * MIN, AHEAD = 60 * MIN, MAX_RUN = 330 * MIN;
 const NTFY = 'https://ntfy.sh';
 
 async function unlock(text, topic) {
@@ -34,12 +34,14 @@ async function main(d) {
   }
   const post = body => get(NTFY, { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(body) });
 
+  let mine = null;   // アプリから直接受け取った予約。ntfyに反映されるまで少しかかるので、手元にも持つ
   async function settings() {
     const text = await (await get(`${NTFY}/${topic}-set/json?poll=1&since=12h`, { headers: auth })).text();
     let last = null;
     for (const line of text.split('\n')) {
       try { const m = JSON.parse(line); if (m.event === 'message') last = { at: m.time * 1000, ...JSON.parse(m.message) }; } catch (e) { /* 読めない行は飛ばす */ }
     }
+    if (mine && (!last || last.at < Math.floor(mine.at / 1000) * 1000)) last = mine;
     if (!last || last.off) return null;
     const ok = [last.lat, last.lon, last.start, last.end].every(Number.isFinite) && last.lat > 21 && last.lat < 47 && last.lon > 121 && last.lon < 150 && last.end > last.start;
     return ok ? last : null;
@@ -80,6 +82,7 @@ async function main(d) {
       log('テスト通知を送りました'); return;
     }
     await post({ topic: topic + '-set', message: JSON.stringify(req) });
+    mine = { at: now(), ...req };
     log('予約を受け取りました');
     if (req.off) return;
   }
@@ -87,17 +90,21 @@ async function main(d) {
   // ほかの見守りがもう動いていたら、まかせて終わる
   if (env.GITHUB_TOKEN && env.GITHUB_RUN_ID) {
     try {
-      const r = await (await get(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runs?status=in_progress&per_page=50`,
-        { headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, 'User-Agent': 'kirema' } })).json();
-      if (r.workflow_runs.some(w => w.id < +env.GITHUB_RUN_ID && w.name === env.GITHUB_WORKFLOW)) { log('別の見守りが動いているので終わります'); return; }
+      const api = async path => (await get(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runs${path}`,
+        { headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, 'User-Agent': 'harema' } })).json();
+      const other = (await api('?status=in_progress&per_page=50')).workflow_runs.find(w => w.id < +env.GITHUB_RUN_ID && w.name === env.GITHUB_WORKFLOW);
+      if (other) {
+        await sleep(15e3);   // 終わりかけのものを数えないように、もう一度見る
+        if ((await api('/' + other.id)).status === 'in_progress') { log('別の見守りが動いているので、まかせて終わります'); return; }
+      }
     } catch (e) { log('ほかの見守りの確認ができませんでした（続けます）'); }
   }
 
   const began = now();
-  let state = { tracks: [] }, key = '', greeted = false;
+  let state = { tracks: [] }, key = '', greeted = false, known = null;
   for (;;) {
     let set;
-    try { set = await settings(); } catch (e) { log('設定を読めませんでした: ' + e.message); if (!key) throw e; }
+    try { set = known = await settings(); } catch (e) { log('設定を読めませんでした: ' + e.message); set = known || mine; if (!set) throw e; }
     if (set === null || (set && now() >= set.end)) { log('いま見守る予定はありません'); return; }
     if (set) {
       // ntfyは12時間で消えるので、古くなったら置き直す
@@ -106,7 +113,8 @@ async function main(d) {
         await post({ topic: topic + '-set', message: JSON.stringify(body) });
       }
       const wait = set.start - now();
-      if (wait > AHEAD) { log('開始まで時間があるので、いったん終わります'); return; }
+      // 終わりまで1回で見守れる時間なら、このまま待つ
+      if (wait > AHEAD && set.end - now() > MAX_RUN - 10 * MIN) { log('開始まで時間があるので、いったん終わります'); return; }
       if (wait > 0) { log('開始を待っています'); await sleep(Math.min(wait, 5 * MIN)); continue; }
 
       const k = [set.lat, set.lon, set.start, set.end].join();
