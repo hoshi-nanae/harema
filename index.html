@@ -129,8 +129,8 @@ code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:v
 
 <p class="note" style="margin-top:24px">予想は、雲がいまの向きと速さのまま流れるとした目安です。雲は途中で形が変わるので、ずれることがあります。<br>画像：気象庁ホームページ（ひまわり・雨雲の動き）を加工して作成</p>
 
-<script src="core.js?v=1230c"></script>
-<script src="coast.js?v=1230c"></script>
+<script src="core.js?v=1230d"></script>
+<script src="coast.js?v=1230d"></script>
 <script>
 (function () {
 'use strict';
@@ -219,13 +219,14 @@ function picture(time, product, c) {
   return Promise.all(c.tiles.map(function (t) { return tile(K.tileUrl(time, product, t[0], t[1])).then(function (im) { g.drawImage(im, t[0] * 256 - c.x0, t[1] * 256 - c.y0); }); }))
     .then(function () { return cv; });
 }
-function frame(time, c) {
-  return picture(time, 'B13/TBB', c).then(function (cv) {
+function layer(time, product, ch, c) {
+  return picture(time, product, c).then(function (cv) {
     var d = cv.getContext('2d').getImageData(0, 0, K.W, K.W).data, g = new Uint8Array(K.W * K.W);
-    for (var i = 0; i < g.length; i++) g[i] = d[i * 4];
-    return { time: time, g: g };
+    for (var i = 0; i < g.length; i++) g[i] = d[i * 4 + ch];
+    return g;
   });
 }
+function frame(time, c) { return layer(time, 'B13/TBB', 0, c).then(function (g) { return { time: time, g: g }; }); }
 function rainShots(c) {
   return Promise.all(['N1', 'N2'].map(function (n) { return getJson(K.RAIN + 'targetTimes_' + n + '.json'); })).then(function (l) {
     var plan = K.rainPlan(l[0], l[1], c);
@@ -240,13 +241,6 @@ function rainShots(c) {
     }));
   }).catch(function () { return null; });
 }
-function sunHeight(t, lat, lon) {
-  var d = (t - Date.UTC(2000, 0, 1, 12)) / 864e5, r = Math.PI / 180, g = (357.529 + 0.98560028 * d) * r;
-  var L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * r, e = 23.439 * r;
-  var ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), de = Math.asin(Math.sin(e) * Math.sin(L));
-  var h = (280.46062 + 360.98564737 * d + lon) * r - ra;
-  return Math.asin(Math.sin(lat * r) * Math.sin(de) + Math.cos(lat * r) * Math.cos(de) * Math.cos(h)) / r;
-}
 function refresh() {
   var p = place(), me = ++turn; if (!p) return;
   var c = K.crop(p.lat, p.lon);
@@ -255,9 +249,11 @@ function refresh() {
     function attempt(back) {
       var t = list[list.length - back], t0 = K.parseTime(t);
       var ts = [20, 10, 0].map(function (m) { return list.reduce(function (a, b) { return Math.abs(K.parseTime(b) - t0 + m * MIN) < Math.abs(K.parseTime(a) - t0 + m * MIN) ? b : a; }); });
-      var day = sunHeight(t0, p.lat, p.lon) > 8;
-      return Promise.all(ts.map(function (x) { return frame(x, c); }).concat(day ? picture(t, 'REP/ETC', c) : null, rainShots(c))).then(function (r) {
-        return { p: p, c: c, frames: r.slice(0, 3), day: r[3], rain: r[4], fc: K.forecast(r.slice(0, 3), c, { rain: r[4] || [] }) };
+      var day = K.sunHeight(t0, p.lat, p.lon) > 8;
+      var low = K.isNight(t0, p.lat, p.lon) ? Promise.all(ts.map(function (x) { return layer(x, 'NGT/ETC', 1, c); })).catch(function () { return null; }) : null;
+      return Promise.all(ts.map(function (x) { return frame(x, c); }).concat(day ? picture(t, 'REP/ETC', c) : null, rainShots(c), low)).then(function (r) {
+        if (r[5]) r.slice(0, 3).forEach(function (f, i) { f.g = K.addLow(f.g, r[5][i]); });
+        return { p: p, c: c, low: !!r[5], frames: r.slice(0, 3), day: r[3], rain: r[4], fc: K.forecast(r.slice(0, 3), c, { rain: r[4] || [] }) };
       }).catch(function (e) { if (back < 3) return attempt(back + 1); throw e; });
     }
     return attempt(1);
@@ -295,7 +291,7 @@ function draw() {
   var drops = !old && !K.rainAt(fc.rain, now) && fc.rain.find(function (r) { return r.wet && r.t > now; });
   if (drops) $('body').textContent += ' ' + near(drops.t) + 'ごろから雨の予報です。';
   $('scale').innerHTML = [0, 15, 30, 45, 60].map(function (m) { return '<span>' + (m ? hm(now + m * MIN) : 'いま') + '</span>'; }).join('');
-  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから来ます。黄色いところが晴れ間です。' + (view.rain ? '雨雲レーダーで雨の時間は、晴れ間から外しています。' : '雨雲レーダーは読めませんでした。');
+  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : view.low ? '夜間画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから来ます。黄色いところが晴れ間です。' + (view.rain ? '雨雲レーダーで雨の時間は、晴れ間から外しています。' : '雨雲レーダーは読めませんでした。');
   map(gaps, now);
 }
 function map(gaps, now) {

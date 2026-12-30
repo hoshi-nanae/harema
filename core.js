@@ -30,6 +30,22 @@
     return Date.UTC(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8), +t.slice(8, 10), +t.slice(10, 12), +t.slice(12, 14));
   }
 
+  function sunHeight(t, lat, lon) {
+    var d = (t - Date.UTC(2000, 0, 1, 12)) / 864e5, r = Math.PI / 180, g = (357.529 + 0.98560028 * d) * r;
+    var L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * r, e = 23.439 * r;
+    var ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), de = Math.asin(Math.sin(e) * Math.sin(L));
+    var h = (280.46062 + 360.98564737 * d + lon) * r - ra;
+    return Math.asin(Math.sin(lat * r) * Math.sin(de) + Math.cos(lat * r) * Math.cos(de) * Math.cos(h)) / r;
+  }
+  /* 夜だけ、気象庁の「夜間の合成画像」も使う。緑が強いところは低い雲（赤外だけでは海とまちがえる）
+     2026-12-30の夜、低い曇り空を晴れ間とまちがえた記録から */
+  function isNight(t0, lat, lon) { return sunHeight(t0, lat, lon) < -7 && sunHeight(t0 - 20 * 60e3, lat, lon) < -7; }
+  function addLow(g, green) {
+    var o = new Uint8Array(g.length);
+    for (var i = 0; i < g.length; i++) o[i] = g[i] > 249 ? g[i] : Math.min(200, g[i] + Math.max(0, Math.min(60, (green[i] - 18) * 1.5)));
+    return o;
+  }
+
   // 3×3マス平均
   function smooth(g) {
     var o = new Float32Array(W * W).fill(NaN);
@@ -156,10 +172,10 @@
     var kmh = Math.hypot(mv.vx, mv.vy) * c.kmPerPx * 60;
     return { time: last.time, t0: t0, clearNow: seq[0], gaps: gaps, vx: mv.vx, vy: mv.vy, score: mv.score, kmh: kmh,
       from: (Math.atan2(-mv.vx, mv.vy) * 180 / Math.PI + 360) % 360, thr: thr, overcast: lv.overcast, seq: seq, rain: rain,
-      reliable: mv.score >= 0.45 };
+      reliable: mv.score >= 0.4 };
   }
 
-  var api = { BASE: BASE, W: W, HALF: HALF, crop: crop, tileUrl: tileUrl, parseTime: parseTime, toPixel: toPixel,
+  var api = { BASE: BASE, W: W, HALF: HALF, sunHeight: sunHeight, isNight: isNight, addLow: addLow, crop: crop, tileUrl: tileUrl, parseTime: parseTime, toPixel: toPixel,
     toLatLon: toLatLon, smooth: smooth, sample: sample, motion: motion, forecast: forecast, clearLevel: clearLevel,
     RAIN: RAIN, rainPlan: rainPlan, rainLevel: rainLevel, rainAt: rainAt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Kirema = api;

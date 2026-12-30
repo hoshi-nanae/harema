@@ -47,20 +47,20 @@ async function main(d) {
     return ok ? last : null;
   }
 
-  async function frames(c) {
+  async function frames(c, set) {
     const list = (await (await get(K.BASE + 'targetTimes_jp.json')).json()).map(t => t.validtime).sort();
-    const load = async time => {
+    const layer = async (time, product, ch) => {
       const g = new Uint8Array(K.W * K.W).fill(255);
       await Promise.all(c.tiles.map(async ([tx, ty]) => {
-        const buf = Buffer.from(await (await get(K.tileUrl(time, 'B13/TBB', tx, ty))).arrayBuffer());
-        const im = jpeg(buf, { useTArray: true });
+        const im = jpeg(Buffer.from(await (await get(K.tileUrl(time, product, tx, ty))).arrayBuffer()), { useTArray: true });
         for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
           const X = tx * 256 + x - c.x0, Y = ty * 256 + y - c.y0;
-          if (X >= 0 && Y >= 0 && X < K.W && Y < K.W) g[Y * K.W + X] = im.data[(y * 256 + x) * 4];
+          if (X >= 0 && Y >= 0 && X < K.W && Y < K.W) g[Y * K.W + X] = im.data[(y * 256 + x) * 4 + ch];
         }
       }));
-      return { time, g };
+      return g;
     };
+    const load = async time => ({ time, g: await layer(time, 'B13/TBB', 0) });
     // 最新がまだそろっていなければ、ひとつ前の時刻で試す
     for (let back = 1, err; ; back++) {
       try {
@@ -68,7 +68,14 @@ async function main(d) {
         const pick = m => list.reduce((a, b) => Math.abs(K.parseTime(b) - t0 + m * MIN) < Math.abs(K.parseTime(a) - t0 + m * MIN) ? b : a);
         const ts = [pick(20), pick(10), t];
         if (Math.abs(t0 - K.parseTime(ts[0]) - 20 * MIN) > MIN || Math.abs(t0 - K.parseTime(ts[1]) - 10 * MIN) > MIN) throw new Error('画像の時刻がそろっていません');
-        return await Promise.all(ts.map(load));
+        const out = await Promise.all(ts.map(load));
+        if (K.isNight(t0, set.lat, set.lon)) {
+          try {
+            const green = await Promise.all(ts.map(x => layer(x, 'NGT/ETC', 1)));
+            out.forEach((f, i) => { f.g = K.addLow(f.g, green[i]); }); out.low = true;
+          } catch (e) { log('夜間の合成画像を読めませんでした（赤外だけで見ます）: ' + e.message); }
+        }
+        return out;
       } catch (e) { err = e; if (back >= 3) throw err; }
     }
   }
@@ -141,7 +148,7 @@ async function main(d) {
         // 晴れ間は10分ごと（衛星）、雨は5分ごと（レーダー）
         if (now() < set.end && (fresh || Math.round((now() - set.start) / EVERY) % 2 === 0)) {
           try {
-            const fr = await frames(c);
+            const fr = await frames(c, set);
             if (now() - K.parseTime(fr[2].time) > 40 * MIN) throw new Error('衛星画像が古いままです');
             fc = K.forecast(fr, c, { rain });
             msg = judge(state, fc, K.forecast(fr, c, { dthr: 6, rain }), set, now());
