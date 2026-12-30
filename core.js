@@ -102,19 +102,25 @@
     var last = function (l) { return l.map(function (x) { return x.basetime; }).sort().pop(); };
     var b1 = last(n1), b2 = last(n2), px = (c.x0 + c.cx + 0.5) * 4, py = (c.y0 + c.cy + 0.5) * 4, tx = Math.floor(px / 256), ty = Math.floor(py / 256);
     var list = [{ basetime: b1, validtime: b1 }].concat(n2.filter(function (x) { return x.basetime === b2 && x.validtime > b1; })
-      .sort(function (a, b) { return a.validtime < b.validtime ? -1 : 1; }).filter(function (x, i) { return i % 2 === 0; }));
+      .sort(function (a, b) { return a.validtime < b.validtime ? -1 : 1; })); // 5分ごと
     return { x: px - tx * 256, y: py - ty * 256, shots: list.map(function (s) {
       return { t: parseTime(s.validtime), url: RAIN + s.basetime + '/none/' + s.validtime + '/surf/hrpns/8/' + tx + '/' + ty + '.png' }; }) };
   }
-  // 会場から約3km以内の4分の1以上に雨があれば「雨」
-  function isWet(alphaAt, x, y) {
-    var n = 0, w = 0, r = 6;
+  // 気象庁の雨の色（弱い順）。1mm未満, 1, 5, 10, 20, 30, 50, 80mm以上
+  var COLORS = [[242, 242, 255], [160, 210, 255], [33, 140, 255], [0, 65, 255], [255, 245, 0], [255, 153, 0], [255, 40, 0], [180, 0, 104]];
+  // 会場から約3km以内の4分の1以上をしめる雨の強さ（0は雨なし、1〜8）
+  function rainLevel(px, x, y) {
+    var n = 0, r = 6, count = new Array(9).fill(0);
     for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) {
-      var X = Math.floor(x + dx), Y = Math.floor(y + dy);
+      var X = Math.floor(x + dx), Y = Math.floor(y + dy), i = (Y * 256 + X) * 4;
       if (dx * dx + dy * dy > r * r || X < 0 || Y < 0 || X > 255 || Y > 255) continue;
-      n++; if (alphaAt(Y * 256 + X) > 0) w++;
+      n++; if (!px[i + 3]) continue;
+      var best = 0, bd = 1e9;
+      COLORS.forEach(function (c, k) { var d = Math.abs(c[0] - px[i]) + Math.abs(c[1] - px[i + 1]) + Math.abs(c[2] - px[i + 2]); if (d < bd) { bd = d; best = k + 1; } });
+      count[best]++;
     }
-    return n > 0 && w >= n * 0.25;
+    for (var k = 8, sum = 0; k > 0; k--) { sum += count[k]; if (n && sum >= n * 0.25) return k; }
+    return 0;
   }
   function rainAt(rain, t) {
     var best = null;
@@ -155,6 +161,6 @@
 
   var api = { BASE: BASE, W: W, HALF: HALF, crop: crop, tileUrl: tileUrl, parseTime: parseTime, toPixel: toPixel,
     toLatLon: toLatLon, smooth: smooth, sample: sample, motion: motion, forecast: forecast, clearLevel: clearLevel,
-    RAIN: RAIN, rainPlan: rainPlan, isWet: isWet, rainAt: rainAt };
+    RAIN: RAIN, rainPlan: rainPlan, rainLevel: rainLevel, rainAt: rainAt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Kirema = api;
 })(typeof self !== 'undefined' ? self : this);

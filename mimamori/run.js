@@ -1,8 +1,8 @@
 'use strict';
 /* 晴れ間だより 見守り役（GitHub Actions で動く）
    記録は誰でも見られるので、会場名や場所はログに出さない */
-const K = require('../core.js'), jpeg = require('./jpeg.js'), png = require('./png.js'), { judge, hm } = require('./judge.js');
-const MIN = 60e3, EVERY = 10 * MIN, AHEAD = 60 * MIN, MAX_RUN = 330 * MIN;
+const K = require('../core.js'), jpeg = require('./jpeg.js'), png = require('./png.js'), { judgeRain } = require('./rain.js'), { judge, hm } = require('./judge.js');
+const MIN = 60e3, EVERY = 5 * MIN, AFTER = 30 * MIN, AHEAD = 60 * MIN, MAX_RUN = 343 * MIN;
 const NTFY = 'https://ntfy.sh';
 
 async function unlock(text, topic) {
@@ -76,9 +76,11 @@ async function main(d) {
   async function rainShots(c) {
     const [n1, n2] = await Promise.all(['N1', 'N2'].map(async n => (await get(K.RAIN + 'targetTimes_' + n + '.json')).json()));
     const plan = K.rainPlan(n1, n2, c);
+    if (now() - plan.shots[0].t > 25 * MIN) throw new Error('レーダーが古いままです');
     return Promise.all(plan.shots.map(async s => {
       const im = png(Buffer.from(await (await get(s.url)).arrayBuffer()));
-      return { t: s.t, wet: K.isWet(i => im.alpha[i], plan.x, plan.y) };
+      const level = K.rainLevel(im.data, plan.x, plan.y);
+      return { t: s.t, wet: level > 0, level };
     }));
   }
 
@@ -109,12 +111,14 @@ async function main(d) {
     } catch (e) { log('ほかの見守りの確認ができませんでした（続けます）'); }
   }
 
+  // 雨は、片づけのために「おわり」の30分後まで見張る
+  const rainOn = s => s.rain !== false, limit = s => s.end + (rainOn(s) ? AFTER : 0);
   const began = now();
   let state = { tracks: [] }, key = '', greeted = false, known = null;
   for (;;) {
     let set;
     try { set = known = await settings(); } catch (e) { log('設定を読めませんでした: ' + e.message); set = known || mine; if (!set) throw e; }
-    if (set === null || (set && now() >= set.end)) { log('いま見守る予定はありません'); return; }
+    if (set === null || (set && now() >= limit(set))) { log('いま見守る予定はありません'); return; }
     if (set) {
       // ntfyは12時間で消えるので、古くなったら置き直す
       if (now() - set.at > 6 * 60 * MIN) {
@@ -123,30 +127,42 @@ async function main(d) {
       }
       const wait = set.start - now();
       // 終わりまで1回で見守れる時間なら、このまま待つ
-      if (wait > AHEAD && set.end - now() > MAX_RUN - 10 * MIN) { log('開始まで時間があるので、いったん終わります'); return; }
+      if (wait > AHEAD && limit(set) - now() > MAX_RUN - 3 * MIN) { log('開始まで時間があるので、いったん終わります'); return; }
       if (wait > 0) { log('開始を待っています'); await sleep(Math.min(wait, 5 * MIN)); continue; }
 
       const k = [set.lat, set.lon, set.start, set.end].join();
-      if (k !== key) { state = { tracks: [] }; greeted = now() - set.start > 15 * MIN && now() - set.at > 15 * MIN; key = k; }
+      const fresh = k !== key;
+      if (fresh) { state = { tracks: [], rain: { miss: 0 } }; greeted = now() - set.start > 15 * MIN && now() - set.at > 15 * MIN; key = k; }
       try {
-        const c = K.crop(set.lat, set.lon), fr = await frames(c), age = now() - K.parseTime(fr[2].time);
-        if (age > 40 * MIN) throw new Error('衛星画像が古いままです');
-        let rain = [];
-        try { rain = await rainShots(c); } catch (e) { log('雨雲レーダーを読めませんでした（衛星だけで見ます）: ' + e.message); }
-        const fc = K.forecast(fr, c, { rain }), msg = judge(state, fc, K.forecast(fr, c, { dthr: 6, rain }), set, now());
-        const base = { topic, click: page, icon: page && page + 'icon-512.png' };
-        if (msg) {
-          await post({ ...base, title: msg.title, message: `${set.name}\n${msg.message}`, tags: ['star2'] });
-        } else if (!greeted) {
-          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\n${K.rainAt(rain, now()) ? 'いま雨のようです。30分以内に晴れ間はなさそうです' : fc.overcast ? '雲が広がっています。30分以内に大きな晴れ間はなさそうです' : 'いまのところ、30分以内に大きな晴れ間はなさそうです。小さなすき間は出るかもしれません'}`, tags: ['cloud'] });
+        const c = K.crop(set.lat, set.lon), base = { topic, click: page, icon: page && page + 'icon-512.png' };
+        let rain = [], wetMsg = null, msg = null, fc = null;
+        try { rain = await rainShots(c); } catch (e) { log('雨雲レーダーを読めませんでした: ' + e.message); }
+        if (rain.length && rainOn(set)) wetMsg = judgeRain(state.rain, rain, now());
+        // 晴れ間は10分ごと（衛星）、雨は5分ごと（レーダー）
+        if (now() < set.end && (fresh || Math.round((now() - set.start) / EVERY) % 2 === 0)) {
+          try {
+            const fr = await frames(c);
+            if (now() - K.parseTime(fr[2].time) > 40 * MIN) throw new Error('衛星画像が古いままです');
+            fc = K.forecast(fr, c, { rain });
+            msg = judge(state, fc, K.forecast(fr, c, { dthr: 6, rain }), set, now());
+          } catch (e) { log('衛星は確認できませんでした: ' + e.message); }
         }
-        greeted = true;
-        log(`確認しました（画像 ${fr[2].time} / 晴れ間 ${fc.gaps.length} / 雨 ${rain.length ? rain.filter(r => r.wet).length + '/' + rain.length : '不明'} / 通知 ${msg ? 'あり' : 'なし'}）`);
+        if (msg || (wetMsg && greeted)) {
+          const lines = wetMsg && msg ? [wetMsg.line, `${msg.title}（${msg.message}）`] : [wetMsg ? wetMsg.line : msg.message];
+          await post({ ...base, title: (wetMsg || msg).title, message: [set.name, ...lines].join('\n'), tags: [wetMsg ? 'umbrella' : 'star2'] });
+          greeted = true;
+        } else if (!greeted && (fc || wetMsg)) {
+          const sky = wetMsg ? `${wetMsg.title}。${wetMsg.line}` : fc.overcast ? '雲が広がっています。30分以内に大きな晴れ間はなさそうです'
+            : 'いまのところ、30分以内に大きな晴れ間はなさそうです。小さなすき間は出るかもしれません';
+          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで${rainOn(set) ? `（雨は${hm(limit(set))}まで）` : ''}\n${sky}`, tags: [wetMsg ? 'umbrella' : 'cloud'] });
+          greeted = true;
+        }
+        log(`確認しました（晴れ間 ${fc ? fc.gaps.length : '-'} / 雨 ${rain.length ? rain.filter(r => r.wet).length + '/' + rain.length : '不明'} / 通知 ${msg || wetMsg ? 'あり' : 'なし'}）`);
       } catch (e) { log('今回は確認できませんでした: ' + e.message); }
-      if (now() + EVERY - 5e3 > set.end) { log('見守りの時間が終わりました'); return; }
+      if (now() + EVERY - 5e3 > limit(set)) { log('見守りの時間が終わりました'); return; }
       if (now() - began > MAX_RUN) { log('長くなったので、次の見守りに交代します'); return; }
     }
-    // 開始時刻から10分きざみにそろえる
+    // 開始時刻から5分きざみにそろえる
     const s = set ? set.start : now();
     await sleep(EVERY - ((now() - s) % EVERY + EVERY) % EVERY);
   }

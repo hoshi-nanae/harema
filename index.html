@@ -35,6 +35,7 @@ button{cursor:pointer;touch-action:manipulation}
 .strip{margin-top:18px}
 .bar{position:relative;height:38px;border-radius:10px;overflow:hidden;background:#55659a}
 .bar i{position:absolute;top:0;bottom:0;background:var(--star)}
+.bar i.rain,.key span:last-child::before{background:#4aa3ff!important}
 .scale{display:flex;justify-content:space-between;margin-top:4px;font-size:13px;color:var(--cloud);font-variant-numeric:tabular-nums}
 .key{display:flex;gap:16px;margin-top:2px;font-size:13px;color:var(--cloud)}
 .key span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:#55659a}
@@ -90,7 +91,7 @@ code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:v
 <section class="strip" aria-label="これから60分の予想">
   <div class="bar" id="bar"></div>
   <div class="scale" id="scale"></div>
-  <div class="key"><span>晴れ間</span><span>雲</span></div>
+  <div class="key"><span>晴れ間</span><span>雲</span><span>雨</span></div>
 </section>
 <figure>
   <canvas id="map" width="1040" height="1040" role="img" aria-label="会場のまわりのひまわり画像"></canvas>
@@ -103,7 +104,8 @@ code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:v
     <label>はじめ<input type="time" id="t1" value="19:00"></label>
     <label>おわり<input type="time" id="t2" value="21:00"></label>
   </div>
-  <label class="switch"><span>10分ごとにくり返し知らせる<small>オフなら、予想が変わったときだけ届きます</small></span><input type="checkbox" role="switch" id="rep"></label>
+  <label class="switch"><span>10分ごとにくり返し知らせる<small>晴れ間の通知だけ。オフなら、予想が変わったときだけ届きます</small></span><input type="checkbox" role="switch" id="rep"></label>
+  <label class="switch"><span>雨も知らせる<small>降り出す30分前から。片づけのために、おわりの30分後まで見張ります</small></span><input type="checkbox" role="switch" id="wet"></label>
   <button class="main" id="set"></button>
   <button class="sub" id="stop" hidden>見守りをやめる</button>
   <p class="state" id="state" role="status"></p>
@@ -127,8 +129,8 @@ code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:v
 
 <p class="note" style="margin-top:24px">予想は、雲がいまの向きと速さのまま流れるとした目安です。雲は途中で形が変わるので、ずれることがあります。<br>画像：気象庁ホームページ（ひまわり・雨雲の動き）を加工して作成</p>
 
-<script src="core.js"></script>
-<script src="coast.js"></script>
+<script src="core.js?v=1230c"></script>
+<script src="coast.js?v=1230c"></script>
 <script>
 (function () {
 'use strict';
@@ -232,7 +234,8 @@ function rainShots(c) {
         var cv = document.createElement('canvas'); cv.width = cv.height = 256;
         var g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
         var d = g.getImageData(0, 0, 256, 256).data;
-        return { t: s.t, wet: K.isWet(function (i) { return d[i * 4 + 3]; }, plan.x, plan.y) };
+        var level = K.rainLevel(d, plan.x, plan.y);
+        return { t: s.t, wet: level > 0, level: level };
       });
     }));
   }).catch(function () { return null; });
@@ -284,8 +287,15 @@ function draw() {
     var i = document.createElement('i'), s = Math.max(0, (q.start - now) / MIN / 60), e = Math.min(1, (q.end - now) / MIN / 60);
     i.style.left = s * 100 + '%'; i.style.width = (e - s) * 100 + '%'; $('bar').appendChild(i);
   });
+  if (!old) fc.rain.forEach(function (r) {
+    if (!r.wet || r.t > now + 60 * MIN || r.t + 5 * MIN < now) return;
+    var i = document.createElement('i'), s = Math.max(0, (r.t - now) / MIN / 60), e = Math.min(1, (r.t + 5 * MIN - now) / MIN / 60);
+    i.className = 'rain'; i.style.left = s * 100 + '%'; i.style.width = 'calc(' + (e - s) * 100 + '% + 1px)'; $('bar').appendChild(i);
+  });
+  var drops = !old && !K.rainAt(fc.rain, now) && fc.rain.find(function (r) { return r.wet && r.t > now; });
+  if (drops) $('body').textContent += ' ' + near(drops.t) + 'ごろから雨の予報です。';
   $('scale').innerHTML = [0, 15, 30, 45, 60].map(function (m) { return '<span>' + (m ? hm(now + m * MIN) : 'いま') + '</span>'; }).join('');
-  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから会場に来ます。黄色いところが晴れ間です。' + (view.rain ? '雨雲レーダーで雨の時間は、晴れ間から外しています。' : '雨雲レーダーは読めませんでした。');
+  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから来ます。黄色いところが晴れ間です。' + (view.rain ? '雨雲レーダーで雨の時間は、晴れ間から外しています。' : '雨雲レーダーは読めませんでした。');
   map(gaps, now);
 }
 function map(gaps, now) {
@@ -382,10 +392,12 @@ function arrived(name, hit) {
 }
 $('t1').oninput = $('t2').oninput = label;
 $('rep').checked = !!store.get('rep');
+$('wet').checked = store.get('rain') !== false;
+$('wet').onchange = function () { store.set('rain', $('wet').checked); };
 $('rep').onchange = function () { store.set('rep', $('rep').checked); };
 $('set').onclick = function () {
   var w = windowOf(), p = place(); if (!w || !p) return;
-  var s = { name: p.name, lat: p.lat, lon: p.lon, start: w.start, end: w.end, repeat: $('rep').checked };
+  var s = { name: p.name, lat: p.lat, lon: p.lon, start: w.start, end: w.end, repeat: $('rep').checked, rain: $('wet').checked };
   s.id = Math.random().toString(36).slice(2, 10);
   $('set').disabled = true; $('state').textContent = 'GitHubに送っています';
   send(s).then(function () {
