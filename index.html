@@ -260,7 +260,8 @@ function draw() {
   else if (on) say('いま晴れ間です', (len(g)[0] === 'し' ? '' : 'あと') + len(g) + 'です。', true);
   else if (gaps[0]) say('あと約' + r5((Math.round(g.start / (5 * MIN)) * 5 * MIN - now) / MIN) + '分で晴れ間', near(g.start) + 'ごろから、' + len(g) + 'です。', true);
   else if (!fc.reliable) say('いまは予想がむずかしい空です', '雲の動きがはっきり読み取れません。');
-  else say('60分以内の晴れ間はなさそう', '新しい画像が出るたびに見直します。');
+  else if (fc.overcast) say('雲が広がっています', '60分以内に大きな晴れ間はなさそうです。');
+  else say('大きな晴れ間はなさそう', '60分以内の予想です。小さなすき間は出るかもしれません。');
 
   $('bar').innerHTML = '';
   if (!old) gaps.forEach(function (q) {

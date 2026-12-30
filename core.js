@@ -91,7 +91,9 @@
     var ref = SEA[month], hist = new Uint32Array(256), n = 0;
     frames.forEach(function (f) { for (var i = 0; i < f.g.length; i++) if (f.g[i] < 250 && f.g[i] > 3) { hist[f.g[i]]++; n++; } });
     var c = 0, p = 0; for (; p < 256; p++) { c += hist[p]; if (c >= n * 0.02) break; }
-    return Math.max(ref - 10, Math.min(ref + 6, p)) + CLEAR_MARGIN;
+    // 海が見えず一面が雲の日は、暖かい雲を晴れ間とまちがえないように、基準をきびしくする（2026-12-29の夜の空振りをもとに調整）
+    var hidden = Math.max(0, p - ref);
+    return { thr: Math.max(ref - 10, Math.min(ref, p)) + CLEAR_MARGIN - Math.min(15, hidden), overcast: hidden >= 10 };
   }
 
   /* 予測。frames: [{time, g(Uint8Array W*W)}] 古い順に10分おき3枚 */
@@ -99,7 +101,7 @@
     opt = opt || {};
     var last = frames[frames.length - 1], t0 = parseTime(last.time);
     var month = new Date(t0 + 9 * 3600e3).getUTCMonth();
-    var mv = motion(frames, c.cx, c.cy), thr = clearLevel(frames, month) + (opt.dthr || 0), s = smooth(last.g);
+    var mv = motion(frames, c.cx, c.cy), lv = clearLevel(frames, month), thr = lv.thr + (opt.dthr || 0), s = smooth(last.g);
     var step = 2.5, seq = [], L;
     for (L = 0; L <= MAX_LEAD + 30; L += step) {
       var v = sample(s, c.cx - mv.vx * L, c.cy - mv.vy * L);
@@ -118,7 +120,7 @@
     }
     var kmh = Math.hypot(mv.vx, mv.vy) * c.kmPerPx * 60;
     return { time: last.time, t0: t0, clearNow: seq[0], gaps: gaps, vx: mv.vx, vy: mv.vy, score: mv.score, kmh: kmh,
-      from: (Math.atan2(-mv.vx, mv.vy) * 180 / Math.PI + 360) % 360, thr: thr, seq: seq,
+      from: (Math.atan2(-mv.vx, mv.vy) * 180 / Math.PI + 360) % 360, thr: thr, overcast: lv.overcast, seq: seq,
       reliable: mv.score >= 0.45 };
   }
 

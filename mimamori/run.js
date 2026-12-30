@@ -127,7 +127,7 @@ async function main(d) {
         if (msg) {
           await post({ ...base, title: msg.title, message: `${set.name}\n${msg.message}`, tags: ['star2'] });
         } else if (!greeted) {
-          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\nいまのところ、30分以内の晴れ間はなさそうです`, tags: ['cloud'] });
+          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\n${fc.overcast ? '雲が広がっています。30分以内に大きな晴れ間はなさそうです' : 'いまのところ、30分以内に大きな晴れ間はなさそうです。小さなすき間は出るかもしれません'}`, tags: ['cloud'] });
         }
         greeted = true;
         log(`確認しました（画像 ${fr[2].time} / 晴れ間 ${fc.gaps.length} / 通知 ${msg ? 'あり' : 'なし'}）`);
