@@ -125,7 +125,7 @@ code{display:block;margin:6px 0;padding:10px 12px;border-radius:8px;background:v
   <button class="sub" id="editHome">自宅の場所を変える</button>
 </details>
 
-<p class="note" style="margin-top:24px">予想は、雲がいまの向きと速さのまま流れるとした目安です。雲は途中で形が変わるので、ずれることがあります。<br>画像：気象庁ホームページ（ひまわり）を加工して作成</p>
+<p class="note" style="margin-top:24px">予想は、雲がいまの向きと速さのまま流れるとした目安です。雲は途中で形が変わるので、ずれることがあります。<br>画像：気象庁ホームページ（ひまわり・雨雲の動き）を加工して作成</p>
 
 <script src="core.js"></script>
 <script src="coast.js"></script>
@@ -224,6 +224,19 @@ function frame(time, c) {
     return { time: time, g: g };
   });
 }
+function rainShots(c) {
+  return Promise.all(['N1', 'N2'].map(function (n) { return getJson(K.RAIN + 'targetTimes_' + n + '.json'); })).then(function (l) {
+    var plan = K.rainPlan(l[0], l[1], c);
+    return Promise.all(plan.shots.map(function (s) {
+      return tile(s.url).then(function (im) {
+        var cv = document.createElement('canvas'); cv.width = cv.height = 256;
+        var g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+        var d = g.getImageData(0, 0, 256, 256).data;
+        return { t: s.t, wet: K.isWet(function (i) { return d[i * 4 + 3]; }, plan.x, plan.y) };
+      });
+    }));
+  }).catch(function () { return null; });
+}
 function sunHeight(t, lat, lon) {
   var d = (t - Date.UTC(2000, 0, 1, 12)) / 864e5, r = Math.PI / 180, g = (357.529 + 0.98560028 * d) * r;
   var L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * r, e = 23.439 * r;
@@ -240,8 +253,8 @@ function refresh() {
       var t = list[list.length - back], t0 = K.parseTime(t);
       var ts = [20, 10, 0].map(function (m) { return list.reduce(function (a, b) { return Math.abs(K.parseTime(b) - t0 + m * MIN) < Math.abs(K.parseTime(a) - t0 + m * MIN) ? b : a; }); });
       var day = sunHeight(t0, p.lat, p.lon) > 8;
-      return Promise.all(ts.map(function (x) { return frame(x, c); }).concat(day ? picture(t, 'REP/ETC', c) : null)).then(function (r) {
-        return { p: p, c: c, frames: r.slice(0, 3), day: r[3], fc: K.forecast(r.slice(0, 3), c) };
+      return Promise.all(ts.map(function (x) { return frame(x, c); }).concat(day ? picture(t, 'REP/ETC', c) : null, rainShots(c))).then(function (r) {
+        return { p: p, c: c, frames: r.slice(0, 3), day: r[3], rain: r[4], fc: K.forecast(r.slice(0, 3), c, { rain: r[4] || [] }) };
       }).catch(function (e) { if (back < 3) return attempt(back + 1); throw e; });
     }
     return attempt(1);
@@ -257,7 +270,10 @@ function draw() {
   if (!fc.reliable) gaps = on ? [g] : [];
   function len(q) { var m = (q.end - Math.max(q.start, now)) / MIN; return q.open || m >= 60 ? 'しばらく続きそう' : r5(m) + '分くらい続きそう'; }
   if (old) say('新しい衛星画像を待っています', hm(fc.t0) + 'の画像が最後です。');
-  else if (on) say('いま晴れ間です', (len(g)[0] === 'し' ? '' : 'あと') + len(g) + 'です。', true);
+  else if (K.rainAt(fc.rain, now)) {
+    var dry = fc.rain.find(function (r) { return r.t > now && !r.wet; });
+    say('いま雨のようです', gaps[0] ? '次の晴れ間は' + near(g.start) + 'ごろの予想です。' : dry ? '雨は' + near(dry.t) + 'ごろにやみそうですが、60分以内の晴れ間はなさそうです。' : '60分以内の晴れ間はなさそうです。');
+  } else if (on) say('いま晴れ間です', (len(g)[0] === 'し' ? '' : 'あと') + len(g) + 'です。', true);
   else if (gaps[0]) say('あと約' + r5((Math.round(g.start / (5 * MIN)) * 5 * MIN - now) / MIN) + '分で晴れ間', near(g.start) + 'ごろから、' + len(g) + 'です。', true);
   else if (!fc.reliable) say('いまは予想がむずかしい空です', '雲の動きがはっきり読み取れません。');
   else if (fc.overcast) say('雲が広がっています', '60分以内に大きな晴れ間はなさそうです。');
@@ -269,7 +285,7 @@ function draw() {
     i.style.left = s * 100 + '%'; i.style.width = (e - s) * 100 + '%'; $('bar').appendChild(i);
   });
   $('scale').innerHTML = [0, 15, 30, 45, 60].map(function (m) { return '<span>' + (m ? hm(now + m * MIN) : 'いま') + '</span>'; }).join('');
-  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから会場に来ます。黄色いところが晴れ間です。';
+  $('cap').textContent = hm(fc.t0) + 'の' + (view.day ? '可視画像' : '赤外画像') + '。雲は' + wind(fc.from) + 'から時速' + Math.round(fc.kmh / 5) * 5 + 'kmくらいで流れています。線の上の雲が、これから会場に来ます。黄色いところが晴れ間です。' + (view.rain ? '雨雲レーダーで雨の時間は、晴れ間から外しています。' : '雨雲レーダーは読めませんでした。');
   map(gaps, now);
 }
 function map(gaps, now) {

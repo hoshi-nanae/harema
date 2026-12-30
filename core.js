@@ -93,7 +93,33 @@
     var c = 0, p = 0; for (; p < 256; p++) { c += hist[p]; if (c >= n * 0.02) break; }
     // 海が見えず一面が雲の日は、暖かい雲を晴れ間とまちがえないように、基準をきびしくする（2026-12-29の夜の空振りをもとに調整）
     var hidden = Math.max(0, p - ref);
-    return { thr: Math.max(ref - 10, Math.min(ref, p)) + CLEAR_MARGIN - Math.min(15, hidden), overcast: hidden >= 10 };
+    return { thr: Math.max(ref - 10, Math.min(ref, p)) + CLEAR_MARGIN - Math.min(15, hidden * 2), overcast: hidden >= 10 };
+  }
+
+  /* ---- 雨雲レーダー（気象庁ナウキャスト）。実況と60分先までの予報 ---- */
+  var RAIN = 'https://www.jma.go.jp/bosai/jmatile/data/nowc/';
+  function rainPlan(n1, n2, c) {
+    var last = function (l) { return l.map(function (x) { return x.basetime; }).sort().pop(); };
+    var b1 = last(n1), b2 = last(n2), px = (c.x0 + c.cx + 0.5) * 4, py = (c.y0 + c.cy + 0.5) * 4, tx = Math.floor(px / 256), ty = Math.floor(py / 256);
+    var list = [{ basetime: b1, validtime: b1 }].concat(n2.filter(function (x) { return x.basetime === b2 && x.validtime > b1; })
+      .sort(function (a, b) { return a.validtime < b.validtime ? -1 : 1; }).filter(function (x, i) { return i % 2 === 0; }));
+    return { x: px - tx * 256, y: py - ty * 256, shots: list.map(function (s) {
+      return { t: parseTime(s.validtime), url: RAIN + s.basetime + '/none/' + s.validtime + '/surf/hrpns/8/' + tx + '/' + ty + '.png' }; }) };
+  }
+  // 会場から約3km以内の4分の1以上に雨があれば「雨」
+  function isWet(alphaAt, x, y) {
+    var n = 0, w = 0, r = 6;
+    for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) {
+      var X = Math.floor(x + dx), Y = Math.floor(y + dy);
+      if (dx * dx + dy * dy > r * r || X < 0 || Y < 0 || X > 255 || Y > 255) continue;
+      n++; if (alphaAt(Y * 256 + X) > 0) w++;
+    }
+    return n > 0 && w >= n * 0.25;
+  }
+  function rainAt(rain, t) {
+    var best = null;
+    rain.forEach(function (r) { if (!best || Math.abs(r.t - t) < Math.abs(best.t - t)) best = r; });
+    return !!best && best.wet && Math.abs(best.t - t) <= 15 * 60e3;
   }
 
   /* 予測。frames: [{time, g(Uint8Array W*W)}] 古い順に10分おき3枚 */
@@ -108,8 +134,11 @@
       if (isNaN(v)) break;
       seq.push(v <= thr);
     }
+    // 雨雲レーダーで雨のところは、衛星がどう見えても晴れ間にしない
+    var rain = opt.rain || [], wet = seq.map(function (x, i) { return rainAt(rain, t0 + i * step * 60e3); });
     // 1コマだけの途切れはつなぐ
     for (var i = 1; i < seq.length - 1; i++) if (!seq[i] && seq[i - 1] && seq[i + 1]) seq[i] = true;
+    for (i = 0; i < seq.length; i++) if (wet[i]) seq[i] = false;
     var gaps = [];
     for (i = 0; i < seq.length; i++) if (seq[i]) {
       var j = i; while (j + 1 < seq.length && seq[j + 1]) j++;
@@ -120,11 +149,12 @@
     }
     var kmh = Math.hypot(mv.vx, mv.vy) * c.kmPerPx * 60;
     return { time: last.time, t0: t0, clearNow: seq[0], gaps: gaps, vx: mv.vx, vy: mv.vy, score: mv.score, kmh: kmh,
-      from: (Math.atan2(-mv.vx, mv.vy) * 180 / Math.PI + 360) % 360, thr: thr, overcast: lv.overcast, seq: seq,
+      from: (Math.atan2(-mv.vx, mv.vy) * 180 / Math.PI + 360) % 360, thr: thr, overcast: lv.overcast, seq: seq, rain: rain,
       reliable: mv.score >= 0.45 };
   }
 
   var api = { BASE: BASE, W: W, HALF: HALF, crop: crop, tileUrl: tileUrl, parseTime: parseTime, toPixel: toPixel,
-    toLatLon: toLatLon, smooth: smooth, sample: sample, motion: motion, forecast: forecast, clearLevel: clearLevel };
+    toLatLon: toLatLon, smooth: smooth, sample: sample, motion: motion, forecast: forecast, clearLevel: clearLevel,
+    RAIN: RAIN, rainPlan: rainPlan, isWet: isWet, rainAt: rainAt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Kirema = api;
 })(typeof self !== 'undefined' ? self : this);

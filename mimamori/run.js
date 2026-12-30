@@ -1,7 +1,7 @@
 'use strict';
 /* 晴れ間だより 見守り役（GitHub Actions で動く）
    記録は誰でも見られるので、会場名や場所はログに出さない */
-const K = require('../core.js'), jpeg = require('./jpeg.js'), { judge, hm } = require('./judge.js');
+const K = require('../core.js'), jpeg = require('./jpeg.js'), png = require('./png.js'), { judge, hm } = require('./judge.js');
 const MIN = 60e3, EVERY = 10 * MIN, AHEAD = 60 * MIN, MAX_RUN = 330 * MIN;
 const NTFY = 'https://ntfy.sh';
 
@@ -73,6 +73,15 @@ async function main(d) {
     }
   }
 
+  async function rainShots(c) {
+    const [n1, n2] = await Promise.all(['N1', 'N2'].map(async n => (await get(K.RAIN + 'targetTimes_' + n + '.json')).json()));
+    const plan = K.rainPlan(n1, n2, c);
+    return Promise.all(plan.shots.map(async s => {
+      const im = png(Buffer.from(await (await get(s.url)).arrayBuffer()));
+      return { t: s.t, wet: K.isWet(i => im.alpha[i], plan.x, plan.y) };
+    }));
+  }
+
   // アプリからの頼みごと（合言葉で暗号化してある）を受け取り、ntfyに置く
   const order = d.order && d.order();
   if (order) {
@@ -122,15 +131,17 @@ async function main(d) {
       try {
         const c = K.crop(set.lat, set.lon), fr = await frames(c), age = now() - K.parseTime(fr[2].time);
         if (age > 40 * MIN) throw new Error('衛星画像が古いままです');
-        const fc = K.forecast(fr, c), msg = judge(state, fc, K.forecast(fr, c, { dthr: 6 }), set, now());
+        let rain = [];
+        try { rain = await rainShots(c); } catch (e) { log('雨雲レーダーを読めませんでした（衛星だけで見ます）: ' + e.message); }
+        const fc = K.forecast(fr, c, { rain }), msg = judge(state, fc, K.forecast(fr, c, { dthr: 6, rain }), set, now());
         const base = { topic, click: page, icon: page && page + 'icon-512.png' };
         if (msg) {
           await post({ ...base, title: msg.title, message: `${set.name}\n${msg.message}`, tags: ['star2'] });
         } else if (!greeted) {
-          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\n${fc.overcast ? '雲が広がっています。30分以内に大きな晴れ間はなさそうです' : 'いまのところ、30分以内に大きな晴れ間はなさそうです。小さなすき間は出るかもしれません'}`, tags: ['cloud'] });
+          await post({ ...base, title: '見守りをはじめました', message: `${set.name}　${hm(set.end)}まで\n${K.rainAt(rain, now()) ? 'いま雨のようです。30分以内に晴れ間はなさそうです' : fc.overcast ? '雲が広がっています。30分以内に大きな晴れ間はなさそうです' : 'いまのところ、30分以内に大きな晴れ間はなさそうです。小さなすき間は出るかもしれません'}`, tags: ['cloud'] });
         }
         greeted = true;
-        log(`確認しました（画像 ${fr[2].time} / 晴れ間 ${fc.gaps.length} / 通知 ${msg ? 'あり' : 'なし'}）`);
+        log(`確認しました（画像 ${fr[2].time} / 晴れ間 ${fc.gaps.length} / 雨 ${rain.length ? rain.filter(r => r.wet).length + '/' + rain.length : '不明'} / 通知 ${msg ? 'あり' : 'なし'}）`);
       } catch (e) { log('今回は確認できませんでした: ' + e.message); }
       if (now() + EVERY - 5e3 > set.end) { log('見守りの時間が終わりました'); return; }
       if (now() - began > MAX_RUN) { log('長くなったので、次の見守りに交代します'); return; }
